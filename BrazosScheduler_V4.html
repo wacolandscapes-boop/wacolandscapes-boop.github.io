@@ -823,6 +823,7 @@ document.getElementById('pwaManifest').href=URL.createObjectURL(new Blob([JSON.s
                         <button onclick="app.openServiceLog(); closeAllDropdowns();">📋 Log</button>
                         <button onclick="app.openRevisarDuplicados(); closeAllDropdowns();">🔍 Revisar Duplicados</button>
                         <button onclick="app.openRevisarFacturasDuplicadas(); closeAllDropdowns();">🧾 Facturas Duplicadas</button>
+                        <button onclick="app.openParcialesCentavo(); closeAllDropdowns();">🪙 Parciales por centavos</button>
                         <span id="cobrosBadge" style="display:none"></span>
                     </div>
                 </div>
@@ -1988,7 +1989,7 @@ function getTextColor(bgColor) {
 // 2026-10-14: número de versión del Scheduler. SUBIRLO en cada versión nueva.
 // Si Drive fue escrito por una versión MÁS NUEVA que esta, esta copia es vieja:
 // queda en solo lectura (no sube nada) y muestra un aviso rojo.
-const SCHED_BUILD = '2026-11-25.1';
+const SCHED_BUILD = '2026-12-02.1';
 
 // 2026-10-14: recargar la app desde un botón (en iPhone es latoso cerrarla y abrirla).
 // Agrega ?r=<hora> para que el teléfono baje la versión más reciente y no use la guardada.
@@ -9907,7 +9908,31 @@ Brazos Cleaning Services</textarea>
     // centavo — pasaba en 66 de 152 facturas, siempre que el 3er decimal redondeaba
     // hacia abajo. Redondeando ambos lados a centavos, cuadra.
     _cubreTotal(pagado, total) {
-        return Math.round(parseFloat(pagado || 0) * 100) >= Math.round(parseFloat(total || 0) * 100);
+        // 2026-12-02 (Ranu): tolerancia de 1 centavo (diferencias de redondeo) y redondeo correcto
+        return Math.round(this._r2(pagado) * 100) >= Math.round(this._r2(total) * 100) - 1;
+    }
+    // 2026-12-02 (Ranu): redondeo a centavos "como calculadora" (el medio centavo SUBE).
+    // 1114.975 se guarda en la computadora como 1114.97499… y Math.round/toFixed daban .97.
+    _r2(x) {
+        const n = parseFloat(x || 0) || 0;
+        return Math.round(parseFloat((n * 100).toFixed(6))) / 100;
+    }
+    // Facturas en "Parcial" a las que les falta 1 centavo o menos → se pueden pasar a Pagada.
+    openParcialesCentavo() {
+        const lista = (this.generatedInvoices || []).filter(i => i.status === 'parcial').map(i => {
+            const pag = (i.payments || []).reduce((t, p) => t + (parseFloat(p.amount) || 0), 0) || parseFloat(i.paidAmount || 0) || 0;
+            const falta = Math.round(this._r2(i.total) * 100) - Math.round(this._r2(pag) * 100);
+            return { i, pag, falta };
+        }).filter(x => x.falta <= 1);
+        if (!lista.length) { alert('✅ No hay facturas en "Parcial" por diferencia de centavos.'); return; }
+        const txt = lista.map(x => `• #${String(x.i.invoiceNumber).padStart(4, '0')} ${x.i.clientName} — total $${this._r2(x.i.total).toFixed(2)}, pagado $${this._r2(x.pag).toFixed(2)}${x.falta > 0 ? ' (falta $0.01)' : ''}`).join('\n');
+        if (!confirm(`🪙 Estas ${lista.length} factura(s) están en "Parcial" solo por redondeo (falta $0.01 o menos):\n\n${txt}\n\n¿Pasarlas a PAGADA?`)) return;
+        const ahora = new Date().toISOString();
+        lista.forEach(x => { x.i.status = 'pagada'; x.i.updatedAt = ahora; });
+        this.save();
+        try { this.refreshGeneratedInvoices(); } catch (e) {}
+        try { this.updateCobrosBadge && this.updateCobrosBadge(); } catch (e) {}
+        alert(`✅ ${lista.length} factura(s) pasaron a Pagada.`);
     }
 
     removePayment(invId, index) {
@@ -18308,7 +18333,7 @@ Motivo de cancelación (opcional):`);
         this._pendingApplyTax = applyTax;
         this._pendingTaxRate = taxRate;
         const subtotal = services.reduce((s, sv) => s + (parseFloat(sv.price) || 0), 0);
-        this._pendingGrandTotal = subtotal + (applyTax ? subtotal * taxRate / 100 : 0);
+        this._pendingGrandTotal = this._r2(this._r2(subtotal) + (applyTax ? this._r2(subtotal * taxRate / 100) : 0));
         // Update iframe
         const iframe = document.querySelector('#pdfPreviewModal iframe');
         if (iframe) iframe.src = URL.createObjectURL(newPdfData.blob);
@@ -18867,8 +18892,8 @@ Motivo de cancelación (opcional):`);
 
         // Calcular total con tax para guardarlo correctamente
         const subtotalAmt = allServices.reduce((sum, s) => sum + (parseFloat(s.price) || 0), 0);
-        const taxAmt = applyTax && taxRate > 0 ? (subtotalAmt * taxRate / 100) : 0;
-        this._pendingGrandTotal = subtotalAmt + taxAmt;
+        const taxAmt = applyTax && taxRate > 0 ? this._r2(subtotalAmt * taxRate / 100) : 0;
+        this._pendingGrandTotal = this._r2(this._r2(subtotalAmt) + taxAmt);
         this._pendingApplyTax = applyTax;
         this._pendingTaxRate = taxRate;
         // markPendingAsGenerated se llama al imprimir o enviar, no aquí
@@ -19196,7 +19221,7 @@ Motivo de cancelación (opcional):`);
             doc.line(totX+38, y_a+18, totX+38, y_a+26);
             doc.text('TAXES', totX+2, y_a+23.5);
             let taxAmt_a = 0;
-            if (applyTax && taxRate > 0) { taxAmt_a = (total_a * taxRate) / 100; }
+            if (applyTax && taxRate > 0) { taxAmt_a = this._r2((total_a * taxRate) / 100); }
             doc.text(applyTax && taxRate>0 ? '$'+taxAmt_a.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : 'Inc.', totX+40, y_a+23.5);
 
             // Total Amount
@@ -19205,7 +19230,7 @@ Motivo de cancelación (opcional):`);
             doc.line(totX+38, y_a+26, totX+38, y_a+35);
             doc.setFont(undefined,'bold'); doc.setFontSize(9);
             doc.text('TOTAL AMOUNT', totX+2, y_a+32);
-            const grandTotal_a = total_a + taxAmt_a;
+            const grandTotal_a = this._r2(total_a + taxAmt_a);
             doc.text('$'+grandTotal_a.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','), totX+40, y_a+32);
 
             // Payment Details - izquierda
@@ -19406,8 +19431,8 @@ Motivo de cancelación (opcional):`);
         let grandTotal; // declarado fuera del if para que el return final lo vea
         if (applyTax && taxRate > 0) {
             const subtotal = total;
-            const taxAmount = (subtotal * taxRate) / 100;
-            grandTotal = subtotal + taxAmount;
+            const taxAmount = this._r2((subtotal * taxRate) / 100); // 2026-12-02
+            grandTotal = this._r2(subtotal + taxAmount);
             
             doc.setFontSize(11);
             doc.text('SUBTOTAL:', 130, y + 10);
@@ -19700,7 +19725,7 @@ Motivo de cancelación (opcional):`);
             doc.rect(tX,y_b+18,tW,8); doc.line(tX+38,y_b+18,tX+38,y_b+26);
             doc.text('TAXES',tX+2,y_b+23.5);
             let taxAmt_b=0;
-            if (applyTax&&taxRate>0) taxAmt_b=(total_b*taxRate)/100;
+            if (applyTax&&taxRate>0) taxAmt_b=this._r2((total_b*taxRate)/100);
             doc.text(applyTax&&taxRate>0?'$'+taxAmt_b.toFixed(2):'Inc.',tX+40,y_b+23.5);
             doc.setFillColor(240,240,240);
             doc.rect(tX,y_b+26,tW,9,'FD'); doc.line(tX+38,y_b+26,tX+38,y_b+35);
@@ -19876,8 +19901,8 @@ Motivo de cancelación (opcional):`);
         let grandTotal; // declarado fuera del if para que el return final lo vea
         if (applyTax && taxRate > 0) {
             const subtotal = total;
-            const taxAmount = (subtotal * taxRate) / 100;
-            grandTotal = subtotal + taxAmount;
+            const taxAmount = this._r2((subtotal * taxRate) / 100); // 2026-12-02
+            grandTotal = this._r2(subtotal + taxAmount);
             
             doc.setFontSize(11);
             doc.text('SUBTOTAL:', 130, y + 10);
