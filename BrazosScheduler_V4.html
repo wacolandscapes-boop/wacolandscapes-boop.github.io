@@ -1070,6 +1070,14 @@ document.getElementById('pwaManifest').href=URL.createObjectURL(new Blob([JSON.s
     
                 </div>
             </div>
+            <div id="xtBlock" style="background:#f6effa; padding:12px 14px; border-radius:10px; border:1px solid #d7bde2; margin-bottom:16px">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                    <label style="margin:0; font-weight:700; color:#6a1b9a;">➕ Cargos extra <span id="xtTotal" style="font-weight:600; color:#4a235a;"></span></label>
+                    <button type="button" onclick="app._xtAgregar()" style="background:#7b1fa2; color:#fff; border:none; border-radius:6px; padding:5px 12px; cursor:pointer; font-weight:600;">➕ Agregar cargo</button>
+                </div>
+                <div id="xtList" style="margin-top:6px;"></div>
+                <div style="font-size:0.75rem; color:#7d6b86; margin-top:4px;">Cada cargo sale como línea aparte en la factura (con la fecha de este servicio). La lista se edita en Base de Datos → ➕ Cargos Extra.</div>
+            </div>
             <div id="repBlock" style="background:#f8f9fa; padding:15px; border-radius:10px; border:1px solid #eee; margin-bottom:20px">
                 <label><b>REPETICIÓN AUTOMÁTICA</b></label>
                 <select id="mRep" onchange="app.toggleRep()" style="margin-top:5px">
@@ -1210,7 +1218,8 @@ document.getElementById('pwaManifest').href=URL.createObjectURL(new Blob([JSON.s
                 <button class="btn" onclick="app.showSec('secConfig')" style="background:#2c3e50; color:white">🎨 Config. Series</button>
                 <button class="btn" onclick="app.showSec('secGrupos')" style="background:#2c3e50; color:white">👥 Grupos</button>
                 <button class="btn" onclick="app.showSec('secServiceCatalog')" style="background:#16a085; color:white">📐 Catálogo Servicios</button>
-                <button class="btn" onclick="app.showSec('secSupervisor')" style="background:#6c3483; color:white">🔐 Supervisor</button>
+                <button class="btn" onclick="app.showSec('secExtraCatalog')" style="background:#7b1fa2; color:white">➕ Cargos Extra</button>
+<button class="btn" onclick="app.showSec('secSupervisor')" style="background:#6c3483; color:white">🔐 Supervisor</button>
                 <button class="btn" onclick="app.showSec('secEmpresa')" style="background:#e67e22; color:white">🏢 Datos de la Empresa</button>
                 <button class="btn" onclick="app.showSec('secRespaldo')" style="background:#c0392b; color:white">🔒 Respaldo de Datos</button>
             </div>
@@ -1443,6 +1452,17 @@ document.getElementById('pwaManifest').href=URL.createObjectURL(new Blob([JSON.s
                 </p>
                 <button onclick="app.addServiceCatalogItem()" class="btn btn-success" style="margin-bottom:16px;">➕ Nuevo Tipo de Servicio</button>
                 <div id="serviceCatalogList"></div>
+            </div>
+
+            <div id="secExtraCatalog" style="display:none">
+                <h3 style="margin-top:0; color:#7b1fa2">➕ Catálogo de Cargos Extra</h3>
+                <p style="color:#666; font-size:0.85rem; margin-bottom:16px;">
+                    Lista para agregar cargos extra a un servicio del calendario (chimenea, lavandería, productos…).
+                    El nombre en español es el que ves en la lista; la <b>descripción en inglés</b> es la que sale en la factura.
+                    <b>Trabajo</b> entra a la nómina %; <b>Producto</b> no (va 100% a Brazos). El precio es solo sugerido: se puede cambiar en cada servicio.
+                </p>
+                <button onclick="app._xcAgregar()" class="btn btn-success" style="margin-bottom:16px;">➕ Nuevo cargo extra</button>
+                <div id="extraCatalogList"></div>
             </div>
 
             <div id="secSupervisor" style="display:none">
@@ -1989,7 +2009,7 @@ function getTextColor(bgColor) {
 // 2026-10-14: número de versión del Scheduler. SUBIRLO en cada versión nueva.
 // Si Drive fue escrito por una versión MÁS NUEVA que esta, esta copia es vieja:
 // queda en solo lectura (no sube nada) y muestra un aviso rojo.
-const SCHED_BUILD = '2026-12-02.1';
+const SCHED_BUILD = '2026-12-04.2';
 
 // 2026-10-14: recargar la app desde un botón (en iPhone es latoso cerrarla y abrirla).
 // Agrega ?r=<hora> para que el teléfono baje la versión más reciente y no use la guardada.
@@ -2030,7 +2050,8 @@ class Scheduler {
         this.gastos = JSON.parse(localStorage.getItem('v35_gastos')) || [];
         this.estimates = JSON.parse(localStorage.getItem('v35_estimates')) || [];
         this.serviceCatalog = JSON.parse(localStorage.getItem('v35_serviceCatalog')) || this.getDefaultServiceCatalog();
-        // 2026-10-12: foto de empleados/clientes/servicios tal como se cargaron, para
+        this.extraCatalog = JSON.parse(localStorage.getItem('v35_extraCatalog') || 'null') || this.getDefaultExtraCatalog(); // 2026-12-04
+// 2026-10-12: foto de empleados/clientes/servicios tal como se cargaron, para
         // marcar con hora (_mod) SOLO los que se modifiquen en este dispositivo.
         this._snapReg = null; this._initSnapReg();
         this.nominaTotales = JSON.parse(localStorage.getItem('v35_nominaTotales')) || [];
@@ -2458,6 +2479,7 @@ class Scheduler {
         localStorage.setItem('v35_collectionNotes', JSON.stringify(this.collectionNotes || {}));
         localStorage.setItem('v35_estimates', JSON.stringify(this.estimates || []));
         localStorage.setItem('v35_serviceCatalog', JSON.stringify(this.serviceCatalog || []));
+        localStorage.setItem('v35_extraCatalog', JSON.stringify(this.extraCatalog || []));
         localStorage.setItem('anaCS_lastSavedAt', new Date().toISOString());
         this.localDirty = true;
         const btn = document.getElementById('driveSyncBtn');
@@ -2733,6 +2755,7 @@ class Scheduler {
                             ev.innerHTML = `${badge}<span>${lblM}</span>${horaMesFiltrado}`;
                         }
                         ev.title = `${c.city ? c.city + ' · ' : ''}${c.name} — ${s.grupo}`;
+                        if (this._xtTotal(s) > 0) { ev.insertAdjacentHTML('beforeend', '<span style="font-weight:900;margin-left:3px;" title="Tiene cargo extra">➕$</span>'); ev.title += ' · ➕ cargo extra $' + this._xtTotal(s).toFixed(2); }
                         ev.onclick = (e) => { e.stopPropagation(); this.openModal(s); };
                         cell.appendChild(ev);
                     });
@@ -4157,7 +4180,15 @@ Brazos Cleaning Services</textarea>
                 noteDiv.textContent = '📝 ' + (_noteMap[s.airbnbNote] || s.airbnbNote);
                 div.appendChild(noteDiv);
             }
-            div.onclick = (e) => { e.stopPropagation(); this.openModal(s); };
+            // 2026-12-04: cargos extra
+            if (this._xtTotal(s) > 0) {
+                const xtDiv = document.createElement('div');
+                xtDiv.style.cssText = 'font-size:0.68rem;font-weight:800;background:rgba(255,255,255,0.9);color:#6a1b9a;border-radius:3px;padding:0 5px;margin-top:2px;display:inline-block;';
+                xtDiv.textContent = '➕$' + this._xtTotal(s).toFixed(2).replace(/\.00$/, '');
+                xtDiv.title = 'Cargos extra: ' + this._xtLista(s).map(x => (x.en || '') + ' $' + (parseFloat(x.monto) || 0).toFixed(2)).join(' · ');
+                div.appendChild(xtDiv);
+            }
+div.onclick = (e) => { e.stopPropagation(); this.openModal(s); };
             // Drag & Drop para mover servicios existentes
             div.draggable = true;
             div.addEventListener('mousedown', () => { div.style.cursor = 'grab'; });
@@ -5192,6 +5223,7 @@ Brazos Cleaning Services</textarea>
             document.getElementById('days2xContainer').style.display = 'none';
             document.getElementById('monthlyContainer').style.display = 'none';
         }
+        this._xtCargar(s ? (s.extras || []) : []); // 2026-12-04: cargos extra
     }
     closeModal() {
         document.getElementById('serviceModal').style.display='none';
@@ -5496,6 +5528,8 @@ Brazos Cleaning Services</textarea>
 
     saveService(e) {
         e.preventDefault();
+        const _xtRes = this._xtRecoger(); // 2026-12-04: cargos extra
+        if (_xtRes.error) { alert(_xtRes.error); return; }
         const isCancelled = document.getElementById('mCancelled').checked || false;
         const wasAlreadyCancelled = this.editing ? (this.editing.cancelled || false) : false;
         // Si hay selector de propiedad visible, usar ese ID como cliId
@@ -5527,6 +5561,8 @@ Brazos Cleaning Services</textarea>
             serieId: this.editing ? (this.editing.serieId || null) : null,
             price: _snapshotPrice
         };
+        if (_xtRes.lista.length) data.extras = _xtRes.lista;
+        this._xtAvisoYaFacturado(data);
         if(this.editing) {
             // Eliminar el original primero para evitar duplicados
             this.servs = this.servs.filter(x => String(x.id) !== String(this.editing.id));
@@ -5769,7 +5805,7 @@ Brazos Cleaning Services</textarea>
             else break;
             if(curr > limit) break;
             if(type==='diario' && (curr.getDay()===0 || curr.getDay()===6)) continue;
-            this.servs.push({...base, id: Date.now() + Math.random(), date: curr.toLocaleDateString('en-CA'), serieId: base.serieId});
+            this.servs.push({...base, extras: undefined, id: Date.now() + Math.random(), date: curr.toLocaleDateString('en-CA'), serieId: base.serieId});
             i++;
         }
     }
@@ -7441,6 +7477,21 @@ Brazos Cleaning Services</textarea>
         // 2026-11-16: cobro compartido (p. ej. JGM paga la otra mitad de la casa de Joe Maxwell)
         try { this._pendientesCobroCompartido(today); } catch (e) { console.warn('cobro compartido:', e); }
 
+        // 2026-12-04: el total de cada tarjeta incluye los cargos extra de sus servicios.
+        // Idempotente: si el total no se recalculó desde la última vez, se quita lo sumado antes.
+        try {
+            const _svById = new Map((this.servs || []).map(sv => [String(sv.id), sv]));
+            (this.pendingInvoices || []).forEach(p => {
+                if (p.cobroCompartido || p.isGeneratedUnsent || p.isDuplicateGhost) return;
+                const xt = this._r2((p.serviceIds || []).reduce((a, id) => a + this._xtTotal(_svById.get(String(id))), 0));
+                const prev = parseFloat(p._extras) || 0;
+                const base = (p._xtAplicado !== undefined && Math.abs((parseFloat(p.total) || 0) - p._xtAplicado) < 0.005)
+                    ? (parseFloat(p.total) || 0) - prev : (parseFloat(p.total) || 0);
+                p.total = this._r2(base + xt);
+                if (xt > 0) { p._extras = xt; p._xtAplicado = p.total; } else { delete p._extras; delete p._xtAplicado; }
+            });
+        } catch (e) { console.warn('cargos extra en pendientes:', e); }
+
         // Quitar cualquier pendiente que el usuario ya haya descartado a propósito
         // (botón ❌) — por clave Y por servicio real, así ninguna regla (incluida la red
         // de seguridad) puede resucitar un servicio ya descartado con una clave distinta.
@@ -7880,6 +7931,11 @@ Brazos Cleaning Services</textarea>
                             : ((i === svcDates.length - 1) ? defaultPrice : '');
                         this.addManualInvoiceItem(date, 'Cleaning Service', price, svcIds[i] || '', propCli ? propCli.id : '');
                     });
+                    // 2026-12-04: cargos extra de esos servicios
+                    svcIds.forEach(id => {
+                        const sv = id ? (this.servs || []).find(x => String(x.id) === String(id)) : null;
+                        if (sv) this._xtFilas(sv).forEach(r => this.addManualInvoiceItem(r.date, r.name, r.price, r.id, propCli ? propCli.id : sv.cliId));
+                    });
                 }
                 document.getElementById('btnBackToPending').style.display = 'block';
             }, 200);
@@ -8045,6 +8101,187 @@ Brazos Cleaning Services</textarea>
     // Construye el detalle (fecha, descripción, precio) de los servicios de una factura
     // para que quede guardado permanentemente en el historial, aunque el servicio
     // se borre después del calendario.
+    // ═══════════ 2026-12-04 (Ranu): CARGOS EXTRA por servicio ═══════════
+    // s.extras = [{ id, catId, es, en, tipo:'trabajo'|'producto', monto, quien:'grupo'|<empId> }]
+    // Factura: una línea por cargo (id `${s.id}__x${x.id}`), con la fecha del servicio.
+    // Nómina %: trabajo del grupo → se suma al precio del servicio; trabajo de UNA persona →
+    // su % solo para ella; producto → no entra a nómina.
+    getDefaultExtraCatalog() {
+        return [
+            { id: 'xc_chimenea',   es: 'Limpieza de chimenea',     en: 'Fireplace cleaning',       tipo: 'trabajo',  precio: 0 },
+            { id: 'xc_lavanderia', es: 'Lavandería',               en: 'Laundry service',          tipo: 'trabajo',  precio: 0 },
+            { id: 'xc_refri',      es: 'Limpieza de refrigerador', en: 'Refrigerator cleaning',    tipo: 'trabajo',  precio: 0 },
+            { id: 'xc_horno',      es: 'Limpieza de horno',        en: 'Oven cleaning',            tipo: 'trabajo',  precio: 0 },
+            { id: 'xc_ventanas',   es: 'Ventanas exteriores',      en: 'Exterior window cleaning', tipo: 'trabajo',  precio: 0 },
+            { id: 'xc_productos',  es: 'Productos de limpieza',    en: 'Cleaning supplies',        tipo: 'producto', precio: 0 },
+        ];
+    }
+    _xtEsIdExtra(id) { return /__x/.test(String(id || '')); }
+    _xtLista(s) {
+        if (!s || s.cancelled || !Array.isArray(s.extras)) return [];
+        return s.extras.filter(x => x && (parseFloat(x.monto) || 0) > 0);
+    }
+    _xtTotal(s) { return this._r2(this._xtLista(s).reduce((a, x) => a + (parseFloat(x.monto) || 0), 0)); }
+    // Trabajo hecho por el grupo (se reparte igual que el precio del servicio)
+    _xtMontoGrupo(s) {
+        return this._r2(this._xtLista(s).filter(x => x.tipo !== 'producto' && (!x.quien || x.quien === 'grupo'))
+            .reduce((a, x) => a + (parseFloat(x.monto) || 0), 0));
+    }
+    // Trabajo hecho por UNA persona: [{ empId, monto, en }]
+    _xtDePersona(s) {
+        return this._xtLista(s).filter(x => x.tipo !== 'producto' && x.quien && x.quien !== 'grupo')
+            .map(x => ({ empId: String(x.quien), monto: this._r2(parseFloat(x.monto) || 0), en: x.en || '' }));
+    }
+    _xtProducto(s) {
+        return this._r2(this._xtLista(s).filter(x => x.tipo === 'producto').reduce((a, x) => a + (parseFloat(x.monto) || 0), 0));
+    }
+    // Líneas de factura de los cargos extra de un servicio
+    _xtFilas(s) {
+        return this._xtLista(s).map((x, k) => ({
+            id: String(s.id) + '__x' + (x.id || k),
+            cliId: s.cliId, _cliId: s._cliId, date: s.date,
+            name: x.en || 'Additional service',
+            price: this._r2(parseFloat(x.monto) || 0),
+            propId: s.propId, _extra: true, _svcId: s.id
+        }));
+    }
+    // Lista de servicios → cada servicio seguido de sus cargos extra
+    _xtExpandir(lista) {
+        const out = [];
+        (lista || []).forEach(s => { out.push(s); if (s && !s._extra) this._xtFilas(s).forEach(r => out.push(r)); });
+        return out;
+    }
+    // ── Modal del servicio ──
+    _xtCargar(arr) {
+        this._xtDraft = (arr || []).map(x => ({ ...x }));
+        this._xtRender();
+    }
+    _xtAgregar() {
+        if (!this._xtDraft) this._xtDraft = [];
+        this._xtDraft.push({ id: Date.now().toString(36), catId: '', es: '', en: '', tipo: 'trabajo', monto: '', quien: 'grupo' });
+        this._xtRender();
+    }
+    _xtQuitar(i) { (this._xtDraft || []).splice(i, 1); this._xtRender(); }
+    _xtSet(i, campo, valor) {
+        const x = (this._xtDraft || [])[i]; if (!x) return;
+        if (campo === 'catId') {
+            if (valor === '__otro') { x.catId = ''; x.es = 'Otro'; x.en = ''; }
+            else {
+                const c = (this.extraCatalog || []).find(c => String(c.id) === String(valor));
+                if (c) { x.catId = c.id; x.es = c.es; x.en = c.en; x.tipo = c.tipo || 'trabajo'; if ((parseFloat(c.precio) || 0) > 0) x.monto = c.precio; }
+            }
+            if (x.tipo === 'producto') x.quien = 'grupo';
+            this._xtRender();
+            if (valor === '__otro') setTimeout(() => document.getElementById('xtEn_' + i)?.focus(), 30);
+            return;
+        }
+        x[campo] = valor;
+        if (campo === 'tipo') { if (valor === 'producto') x.quien = 'grupo'; this._xtRender(); return; }
+        if (campo === 'monto') this._xtPintarTotal();
+    }
+    _xtPintarTotal() {
+        const el = document.getElementById('xtTotal'); if (!el) return;
+        const t = (this._xtDraft || []).reduce((a, x) => a + (parseFloat(x.monto) || 0), 0);
+        el.textContent = t > 0 ? '— $' + t.toFixed(2) : '';
+    }
+    _xtRender() {
+        const cont = document.getElementById('xtList'); if (!cont) return;
+        const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+        const cat = this.extraCatalog || [];
+        const emps = (this.emps || []).filter(e => e.active !== false).slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+        const st = 'padding:5px;border:1px solid #d7bde2;border-radius:6px;font-size:0.85rem;background:#fff;';
+        const filas = (this._xtDraft || []).map((x, i) => {
+            const enCat = x.catId && cat.some(c => String(c.id) === String(x.catId));
+            const optsCat = '<option value="">— Elegir —</option>' + cat.map(c => `<option value="${esc(c.id)}" ${String(c.id) === String(x.catId) ? 'selected' : ''}>${c.tipo === 'producto' ? '🧴' : '🧹'} ${esc(c.es)}</option>`).join('')
+                + `<option value="__otro" ${!enCat && (x.en || x.es) ? 'selected' : ''}>✏️ Otro…</option>`;
+            const optsQuien = `<option value="grupo" ${(!x.quien || x.quien === 'grupo') ? 'selected' : ''}>👥 El grupo (se reparte)</option>`
+                + emps.map(e => `<option value="${esc(e.id)}" ${String(x.quien) === String(e.id) ? 'selected' : ''}>👤 ${esc(e.name)}</option>`).join('');
+            return `<div style="display:grid;grid-template-columns:minmax(130px,1.2fr) minmax(150px,1.6fr) 112px 84px minmax(130px,1.2fr) 28px;gap:6px;align-items:center;margin-top:6px;">
+                <select onchange="app._xtSet(${i},'catId',this.value)" style="${st}">${optsCat}</select>
+                <input id="xtEn_${i}" type="text" value="${esc(x.en)}" placeholder="Description (English)" oninput="app._xtSet(${i},'en',this.value)" style="${st}" title="Así sale en la factura">
+                <select onchange="app._xtSet(${i},'tipo',this.value)" style="${st}">
+                    <option value="trabajo" ${x.tipo !== 'producto' ? 'selected' : ''}>🧹 Trabajo</option>
+                    <option value="producto" ${x.tipo === 'producto' ? 'selected' : ''}>🧴 Producto</option>
+                </select>
+                <input type="number" min="0" step="0.01" value="${esc(x.monto)}" placeholder="$" oninput="app._xtSet(${i},'monto',this.value)" style="${st}text-align:right;">
+                ${x.tipo === 'producto'
+                    ? '<span style="font-size:0.75rem;color:#7d6b86;">Sin nómina (100% Brazos)</span>'
+                    : `<select onchange="app._xtSet(${i},'quien',this.value)" style="${st}" title="¿Quién lo hizo?">${optsQuien}</select>`}
+                <button type="button" onclick="app._xtQuitar(${i})" title="Quitar" style="background:none;border:none;color:#c0392b;font-size:1.05rem;cursor:pointer;">✕</button>
+            </div>`;
+        }).join('');
+        cont.innerHTML = filas || '<div style="font-size:0.82rem;color:#9b87a6;margin-top:4px;">Sin cargos extra.</div>';
+        this._xtPintarTotal();
+    }
+    _xtRecoger() {
+        const lista = [];
+        for (const x of (this._xtDraft || [])) {
+            const en = String(x.en || '').trim();
+            const monto = this._r2(parseFloat(x.monto) || 0);
+            if (!en && !monto) continue; // fila vacía: se ignora
+            if (!en) return { error: '➕ Cargo extra: falta la descripción en inglés (la que sale en la factura).', lista: [] };
+            if (!(monto > 0)) return { error: `➕ Cargo extra "${en}": falta el monto.`, lista: [] };
+            const tipo = x.tipo === 'producto' ? 'producto' : 'trabajo';
+            lista.push({ id: x.id || Date.now().toString(36), catId: x.catId || '', es: x.es || '', en, tipo, monto,
+                         quien: tipo === 'producto' ? 'grupo' : (x.quien || 'grupo') });
+        }
+        return { error: '', lista };
+    }
+    // Si el servicio YA está en una factura, el cargo nuevo no entra solo: avisar.
+    _xtAvisoYaFacturado(data) {
+        try {
+            const filas = this._xtFilas(data);
+            if (!filas.length) return;
+            const g = (this.generatedInvoices || []).find(g => g.status !== 'cancelada' && this._svcFacturado(data, [g]));
+            if (!g) return;
+            const ids = new Set((g.items || []).map(it => it && String(it.id)));
+            const faltan = filas.filter(r => !ids.has(String(r.id)));
+            if (!faltan.length) return;
+            alert(`ℹ️ Este servicio ya está en la factura #${g.invoiceNumber}.\n\n` +
+                  `El cargo extra (${faltan.map(r => r.name + ' $' + r.price.toFixed(2)).join(', ')}) quedó guardado en el calendario, ` +
+                  `pero NO se agrega solo a esa factura. Si se lo vas a cobrar, ábrela con ✏️ Editar y agrega la línea.`);
+        } catch (e) { console.warn('xt aviso', e); }
+    }
+    // ── Catálogo (Base de Datos) ──
+    _xcRender() {
+        const cont = document.getElementById('extraCatalogList'); if (!cont) return;
+        const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+        const st = 'padding:6px;border:1px solid #ccc;border-radius:6px;font-size:0.88rem;width:100%;box-sizing:border-box;';
+        const cat = this.extraCatalog || [];
+        if (!cat.length) { cont.innerHTML = '<div style="padding:20px;color:#999;text-align:center;">Sin cargos en la lista.</div>'; return; }
+        cont.innerHTML = `<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:0.88rem;">
+            <thead><tr style="background:#f3e5f5;color:#4a148c;text-align:left;">
+                <th style="padding:6px;">Nombre (español)</th><th style="padding:6px;">Descripción en factura (inglés)</th>
+                <th style="padding:6px;width:120px;">Tipo</th><th style="padding:6px;width:100px;">Precio sugerido</th><th style="width:36px;"></th></tr></thead><tbody>` +
+            cat.map(c => `<tr style="border-bottom:1px solid #eee;">
+                <td style="padding:4px;"><input type="text" value="${esc(c.es)}" onchange="app._xcSet('${esc(c.id)}','es',this.value)" style="${st}"></td>
+                <td style="padding:4px;"><input type="text" value="${esc(c.en)}" onchange="app._xcSet('${esc(c.id)}','en',this.value)" style="${st}"></td>
+                <td style="padding:4px;"><select onchange="app._xcSet('${esc(c.id)}','tipo',this.value)" style="${st}">
+                    <option value="trabajo" ${c.tipo !== 'producto' ? 'selected' : ''}>🧹 Trabajo</option>
+                    <option value="producto" ${c.tipo === 'producto' ? 'selected' : ''}>🧴 Producto</option></select></td>
+                <td style="padding:4px;"><input type="number" min="0" step="0.01" value="${(parseFloat(c.precio) || 0) > 0 ? c.precio : ''}" placeholder="0.00" onchange="app._xcSet('${esc(c.id)}','precio',this.value)" style="${st}text-align:right;"></td>
+                <td style="padding:4px;text-align:center;"><button onclick="app._xcBorrar('${esc(c.id)}')" title="Eliminar" style="background:none;border:none;color:#c0392b;font-size:1.05rem;cursor:pointer;">🗑️</button></td>
+            </tr>`).join('') + '</tbody></table></div>';
+    }
+    _xcAgregar() {
+        if (!this.extraCatalog) this.extraCatalog = [];
+        this.extraCatalog.push({ id: 'xc_' + Date.now(), es: 'Nuevo cargo', en: '', tipo: 'trabajo', precio: 0 });
+        this.save(); this._xcRender();
+    }
+    _xcSet(id, campo, valor) {
+        const c = (this.extraCatalog || []).find(c => String(c.id) === String(id)); if (!c) return;
+        c[campo] = campo === 'precio' ? (this._r2(parseFloat(valor) || 0)) : valor;
+        c._mod = Date.now();
+        this.save();
+    }
+    _xcBorrar(id) {
+        const c = (this.extraCatalog || []).find(c => String(c.id) === String(id));
+        if (!confirm(`¿Quitar "${c ? c.es : id}" de la lista?\n\nLos servicios que ya lo tienen NO cambian.`)) return;
+        this._tombstone('extraCatalog', id);
+        this.extraCatalog = (this.extraCatalog || []).filter(c => String(c.id) !== String(id));
+        this.save(); this._xcRender();
+    }
+
     buildInvoiceItems(services, client) {
         return (services || []).map(s => {
             let desc = s.name || 'Cleaning Service';
@@ -10875,6 +11112,18 @@ Motivo de cancelación (opcional):`);
             );
             if (!seguir) return;
         }
+        // 2026-12-04: cargos extra — solo los que YA estaban en esta factura (con su monto facturado)
+        {
+            const _itx = new Map((invoice.items || []).filter(it => it && this._xtEsIdExtra(it.id)).map(it => [String(it.id), it]));
+            if (_itx.size) {
+                const _exp = [];
+                servicesConPrecio.forEach(s => {
+                    _exp.push(s);
+                    this._xtFilas(s).forEach(r => { const it = _itx.get(String(r.id)); if (it) _exp.push({ ...r, price: parseFloat(it.precio) || 0 }); });
+                });
+                servicesConPrecio.splice(0, servicesConPrecio.length, ..._exp);
+            }
+        }
 
         // Generar PDF con el mismo número de factura
         // Si invoiceConfig es null, usar la config actual de empresa
@@ -11120,7 +11369,8 @@ Motivo de cancelación (opcional):`);
             id: it.id, cliId: it.cliId || client.id,
             date: it.fecha || it.date || invoice.startDate,
             name: it.descripcion || it.name || 'Cleaning Service',
-            price: parseFloat(it.precio !== undefined ? it.precio : it.price) || 0
+            price: parseFloat(it.precio !== undefined ? it.precio : it.price) || 0,
+            _extra: this._xtEsIdExtra(it.id) // 2026-12-04
         })).sort((a, b) => String(a.date).localeCompare(String(b.date)));
         const pdfA = armar(deItems, invoice.isManual === true ? true : showDetails);
         if (cuadra(pdfA)) return { blob: pdfA.blob, aviso: '' };
@@ -11135,6 +11385,15 @@ Motivo de cancelación (opcional):`);
             const real = this._montoRealDelServicio(s);
             return real ? { ...s, price: real.monto } : s;
         }).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+        // 2026-12-04: cargos extra que están en la factura
+        if (idsItems.size) {
+            const _exp = [];
+            servicios.forEach(s => { _exp.push(s); this._xtFilas(s).filter(r => idsItems.has(String(r.id))).forEach(r => {
+                const it = (invoice.items || []).find(i => i && String(i.id) === String(r.id));
+                _exp.push({ ...r, price: it ? (parseFloat(it.precio) || 0) : r.price });
+            }); });
+            servicios.splice(0, servicios.length, ..._exp);
+        }
         const pdfB = armar(servicios, showDetails);
         if (cuadra(pdfB)) return { blob: pdfB.blob, aviso: '' };
 
@@ -13813,7 +14072,7 @@ Motivo de cancelación (opcional):`);
 
     
     showSec(s) { 
-        ['secEmp','secCli','secConfig','secGrupos','secSupervisor','secServiceCatalog','secRespaldo','secEmpresa'].forEach(x => document.getElementById(x).style.display = x === s ? 'block' : 'none');
+        ['secEmp','secCli','secConfig','secGrupos','secSupervisor','secServiceCatalog','secExtraCatalog','secRespaldo','secEmpresa'].forEach(x => document.getElementById(x).style.display = x === s ? 'block' : 'none');
         // Refrescar PIN actual al abrir sección supervisor
         if (s === 'secSupervisor') {
             const el = document.getElementById('supPinActual');
@@ -13828,7 +14087,10 @@ Motivo de cancelación (opcional):`);
         if(s === 'secServiceCatalog') {
             this.renderServiceCatalog();
         }
-        if(s === 'secEmpresa') {
+        if(s === 'secExtraCatalog') {
+            this._xcRender();
+        }
+if(s === 'secEmpresa') {
             this.loadCompanyConfig();
         }
     }
@@ -14705,6 +14967,7 @@ Motivo de cancelación (opcional):`);
         this.gastos         = (this.gastos         || []).filter(g => !dead.has('gastos:'         + String(g.id)));
         this.estimates      = (this.estimates      || []).filter(e => !dead.has('estimates:'      + String(e.id)));
         this.serviceCatalog = (this.serviceCatalog || []).filter(s => !dead.has('serviceCatalog:' + String(s.id)));
+        this.extraCatalog   = (this.extraCatalog   || []).filter(s => !dead.has('extraCatalog:'   + String(s.id)));
     }
 
     delCli(id) {
@@ -15510,8 +15773,9 @@ Motivo de cancelación (opcional):`);
             cellNotes: JSON.parse(localStorage.getItem('brazos_cellNotes') || '{}'),
             clavesSuplente: JSON.parse(localStorage.getItem('brazos_clavesSuplente') || '[]'),
             serviceCatalog: this.serviceCatalog || [],
+            extraCatalog: this.extraCatalog || [],
             estimates: this.estimates || [],
-            nominaPrecios: JSON.parse(localStorage.getItem('brazos_nomina_precios') || '{}'),
+            nominaPrecios:JSON.parse(localStorage.getItem('brazos_nomina_precios') || '{}'),
             nominaSemanas: JSON.parse(localStorage.getItem('brazos_nomina_semanas') || '{}'),
             customTextModes: JSON.parse(localStorage.getItem('customTextModes') || 'null'),
         };
@@ -15587,7 +15851,8 @@ Motivo de cancelación (opcional):`);
                             if (d.cellNotes) localStorage.setItem('brazos_cellNotes', JSON.stringify(d.cellNotes));
                             if (d.clavesSuplente) localStorage.setItem('brazos_clavesSuplente', JSON.stringify(d.clavesSuplente));
                             if (d.serviceCatalog)  { this.serviceCatalog = d.serviceCatalog; localStorage.setItem('v35_serviceCatalog', JSON.stringify(this.serviceCatalog)); }
-                            if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35_estimates', JSON.stringify(this.estimates)); }
+                            if (d.extraCatalog)    { this.extraCatalog = d.extraCatalog; localStorage.setItem('v35_extraCatalog', JSON.stringify(this.extraCatalog)); }
+if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35_estimates', JSON.stringify(this.estimates)); }
                             if (d.nominaPrecios)   localStorage.setItem('brazos_nomina_precios', JSON.stringify(d.nominaPrecios));
                             if (d.nominaSemanas)   localStorage.setItem('brazos_nomina_semanas', JSON.stringify(d.nominaSemanas));
                             if (d.customTextModes) localStorage.setItem('customTextModes', JSON.stringify(d.customTextModes));
@@ -17294,11 +17559,15 @@ Motivo de cancelación (opcional):`);
                 // calendario igual que la automática, así editar montos no cuesta perder
                 // la protección contra duplicados.
                 this.addManualInvoiceItem(s.date, desc, precio, s.id, s.cliId);
+                // 2026-12-04: cargos extra del servicio
+                this._xtFilas(s).forEach(r => this.addManualInvoiceItem(r.date,
+                    (cliDelServicio.propId && cliDelServicio.propId !== cliDelServicio.name ? cliDelServicio.propId + ' - ' : '') + r.name,
+                    r.price, r.id, s.cliId));
             });
 
             const total = servicios.reduce((suma, s) => {
                 const c = this.clis.find(x => String(x.id) === String(s.cliId)) || client;
-                return suma + parseFloat(c.price || client.price || 0);
+                return suma + parseFloat(c.price || client.price || 0) + this._xtTotal(s);
             }, 0);
 
             alert(`✏️ ${servicios.length} servicio(s) cargados con el precio de la ficha ` +
@@ -17363,7 +17632,10 @@ Motivo de cancelación (opcional):`);
             const lastPrice = rows.length ? rows[rows.length - 1].querySelector('.manualInvPrice') : null;
             if (lastPrice) lastPrice.value = parseFloat(client.price) || 0;
         }
-        // Impuesto: si esta conversión viene de una factura YA registrada (editingInvoiceNumber
+        // 2026-12-04: cargos extra, una línea cada uno
+        allServices.forEach(s => this._xtFilas(s).forEach(r =>
+            this.addManualInvoiceItem(r.date, (propPrefix ? propPrefix : '') + r.name, r.price, r.id, s._cliId || s.cliId || '')));
+        // Impuesto: si esta conversión viene de una factura YA registrada(editingInvoiceNumber
         // tiene valor), respetar SU decisión de impuesto — la factura manda, no se re-marca del
         // perfil. Si es una factura NUEVA, usar el perfil del cliente como punto de partida.
         const _editNumC = parseInt(document.getElementById('editingInvoiceNumber')?.value || '');
@@ -17718,9 +17990,27 @@ Motivo de cancelación (opcional):`);
             return;
         }
         if (_omG.aviso) alert(_omG.aviso + '\n\nLa factura se arma solo con los servicios que faltan por facturar.');
-        
+
+        // 2026-12-04 (Ranu, Hatch 2x semana): CUOTA FIJA MENSUAL → el monto fijo de cada
+        // propiedad se reparte entre SUS visitas (antes ponía el monto completo en cada visita:
+        // 8 visitas × $950). Igual que generateInvoice(). Los demás tipos no cambian.
+        {
+            const _visitas = {};
+            allServices.forEach(s => { const k = String(s.cliId); _visitas[k] = (_visitas[k] || 0) + 1; });
+            const _vistas = {}, _sumado = {};   // centavos: la última visita se lleva el residuo
+            allServices = allServices.map(s => {
+                const cp = this.clis.find(c => String(c.id) === String(s.cliId));
+                if (!cp || (cp.invoicingType || 'monthly') !== 'fixed_monthly') return s;
+                const k = String(s.cliId), n = _visitas[k] || 1, fijo = parseFloat(cp.price) || 0;
+                _vistas[k] = (_vistas[k] || 0) + 1;
+                const p = _vistas[k] < n ? this._r2(fijo / n) : this._r2(fijo - (_sumado[k] || 0));
+                _sumado[k] = this._r2((_sumado[k] || 0) + p);
+                return { ...s, price: p, _fixedMonthly: true };
+            });
+        }
+        allServices = this._xtExpandir(allServices); // 2026-12-04: cargos extra (línea aparte)
         allServices.sort((a, b) => new Date(a.date) - new Date(b.date));
-        
+
         // Obtener fecha límite de pago
         const paymentDue = document.getElementById('invoicePaymentDue').value;
         
@@ -17745,7 +18035,7 @@ Motivo de cancelación (opcional):`);
             return;
         }
         // Mostrar preview
-        pdfData._serviceCount = allServices.length;
+        pdfData._serviceCount = allServices.filter(s => !s._extra).length;
         pdfData._services = allServices;
         this.displayPDFPreview(pdfData, client, startDate, endDate);
     }    
@@ -18859,7 +19149,8 @@ Motivo de cancelación (opcional):`);
             const pricePerVisit = allServices.length > 0 ? fixedPrice / allServices.length : fixedPrice;
             allServices = allServices.map(s => ({ ...s, price: pricePerVisit, _fixedMonthly: true }));
         }
-        
+        allServices = this._xtExpandir(allServices); // 2026-12-04: cargos extra, ENCIMA del monto (no se dividen)
+
         // Ordenar por fecha
         allServices.sort((a, b) => new Date(a.date) - new Date(b.date));
         
@@ -18886,7 +19177,7 @@ Motivo de cancelación (opcional):`);
             alert('Error: no se pudo generar el PDF (blob vacío)');
             return;
         }
-        pdfData._serviceCount = allServices.length;
+        pdfData._serviceCount = allServices.filter(s => !s._extra).length;
         pdfData._services = allServices;
         this.displayPDFPreview(pdfData, client, startDate, endDate);
 
@@ -18902,6 +19193,11 @@ Motivo de cancelación (opcional):`);
 	createPDFBlob(client, services, startDate, endDate, template, paymentDue, showDetails, applyTax, taxRate) {
         const { jsPDF } = window.jspdf;
         const doc = new jsPDF();
+        // 2026-12-04: en modo RESUMEN los cargos extra NO se meten en la línea del mes:
+        // van debajo, una línea cada uno (descripción + fecha).
+        const _xtAparte = (!showDetails) ? (services || []).filter(s => s && s._extra) : [];
+        if (_xtAparte.length && (services || []).some(s => s && !s._extra)) services = services.filter(s => !(s && s._extra));
+        else _xtAparte.length = 0;
         doc.__plantilla = template; // 2026-11-05: para ubicar la nota PAST DUE
         
         // Cargar configuración de empresa
@@ -19193,6 +19489,22 @@ Motivo de cancelación (opcional):`);
                 doc.text('', 130, y_a+5.5);
                 doc.text('$'+total_a.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','), 157, y_a+5.5);
                 y_a += rowH;
+                // 2026-12-04: cargos extra, una fila cada uno
+                _xtAparte.forEach((s, k) => {
+                    const p = parseFloat(s.price) || 0; total_a += p;
+                    const [yr, mo, dy] = String(s.date || '').split('-');
+                    doc.setDrawColor(200,200,200);
+                    doc.rect(18, y_a, 174, rowH);
+                    doc.line(27, y_a, 27, y_a+rowH); doc.line(115, y_a, 115, y_a+rowH);
+                    doc.line(128, y_a, 128, y_a+rowH); doc.line(155, y_a, 155, y_a+rowH);
+                    doc.setTextColor(0,0,0);
+                    doc.text(String(k + 2), 21, y_a+5.5);
+                    doc.text(String(s.name || 'Additional service').substring(0,38), 29, y_a+5.5);
+                    doc.text('1', 119, y_a+5.5);
+                    doc.text(yr ? `${mo}/${dy}/${yr}` : '', 130, y_a+5.5);
+                    doc.text('$'+p.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','), 157, y_a+5.5);
+                    y_a += rowH;
+                });
             }
 
             // Espacio mínimo antes de totales — solo 5px de margen
@@ -19407,8 +19719,18 @@ Motivo de cancelación (opcional):`);
             doc.text(isFixedMonthly ? '1' : services.length.toString(), 110, y);
             doc.text('$' + total.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','), 135, y);
             doc.text('$' + total.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','), 165, y);
-            
+
             y += 8;
+            // 2026-12-04: cargos extra, una línea cada uno (con la fecha del servicio)
+            _xtAparte.forEach(s => {
+                const p = parseFloat(s.price) || 0; total += p;
+                const [yr, mo, dy] = String(s.date || '').split('-');
+                doc.text(String(s.name || 'Additional service') + (yr ? ` (${mo}/${dy}/${yr})` : ''), 25, y);
+                doc.text('1', 110, y);
+                doc.text('$' + p.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','), 135, y);
+                doc.text('$' + p.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','), 165, y);
+                y += 8;
+            });
         }
         
         // Empujar el total hacia la parte inferior de la página
@@ -19468,7 +19790,7 @@ Motivo de cancelación (opcional):`);
             invoiceNumber: invoiceNumber,
             client: client,
             startDate: startDate,
-            total: typeof grandTotal !== 'undefined' ? grandTotal : total
+            total: this._r2(typeof grandTotal !== 'undefined' ? grandTotal : total) // 2026-12-04: sin residuos de flotante (105.56×8 + 105.52)
         };
     }	
     
@@ -22950,6 +23272,7 @@ Motivo de cancelación (opcional):`);
                 cellNotes: JSON.parse(localStorage.getItem('brazos_cellNotes') || '{}'),
                 clavesSuplente: JSON.parse(localStorage.getItem('brazos_clavesSuplente') || '[]'),
                 serviceCatalog: this.serviceCatalog || [],
+                extraCatalog: this.extraCatalog || [],
                 estimates: this.estimates || [],
             };
             const fileName = 'brazosCS_sync.json';
@@ -23230,7 +23553,8 @@ Motivo de cancelación (opcional):`);
                 if (data.companyLogo)      localStorage.setItem('companyLogo', data.companyLogo);
                 if (data.customColors)     localStorage.setItem('customColors', data.customColors);
                 if (data.serviceCatalog)   { this.serviceCatalog = data.serviceCatalog; localStorage.setItem('v35_serviceCatalog', JSON.stringify(this.serviceCatalog)); }
-                if (data.estimates)        { this.estimates = data.estimates; localStorage.setItem('v35_estimates', JSON.stringify(this.estimates)); }
+                if (data.extraCatalog)     { this.extraCatalog = data.extraCatalog; localStorage.setItem('v35_extraCatalog', JSON.stringify(this.extraCatalog)); }
+if (data.estimates)        { this.estimates = data.estimates; localStorage.setItem('v35_estimates', JSON.stringify(this.estimates)); }
                 // esto aquí, las tarjetas se calculan con lo que había ANTES de conectar a
                 // Drive, y una factura enviada desde otro dispositivo (que este todavía no
                 // conocía) se sigue mostrando como pendiente cada vez que se recarga la
@@ -23265,6 +23589,7 @@ Motivo de cancelación (opcional):`);
                 collectionNotes: this.collectionNotes || {},
                 cellNotes: JSON.parse(localStorage.getItem('brazos_cellNotes') || '{}'),
                 serviceCatalog: this.serviceCatalog || [],
+                extraCatalog: this.extraCatalog || [],
                 estimates: this.estimates || [],
             };
             const driveSide = {
@@ -23277,6 +23602,7 @@ Motivo de cancelación (opcional):`);
                 collectionNotes: data.collectionNotes || {},
                 cellNotes: data.cellNotes || {},
                 serviceCatalog: data.serviceCatalog || [],
+                extraCatalog: data.extraCatalog || [],
                 estimates: data.estimates || [],
             };
             const winner = localWins ? localSide : driveSide;
@@ -23287,7 +23613,9 @@ Motivo de cancelación (opcional):`);
             this.servs               = this.mergeArraysById(winner.servs, loser.servs, ['id'], true);
             this.gastos              = this.mergeArraysById(winner.gastos, loser.gastos);
             this.serviceCatalog      = this.mergeArraysById(winner.serviceCatalog, loser.serviceCatalog);
-            this.estimates           = this.mergeArraysById(winner.estimates, loser.estimates);
+            this.extraCatalog        = this.mergeArraysById(winner.extraCatalog, loser.extraCatalog);
+            if (!this.extraCatalog.length) this.extraCatalog = this.getDefaultExtraCatalog();
+this.estimates           = this.mergeArraysById(winner.estimates, loser.estimates);
 
             // Para facturas: merge especial — el status de pago SIEMPRE viene de Drive
             // ÚNICAMENTE cuando es un pago real de Stripe (el Worker actualiza Drive
@@ -23530,6 +23858,7 @@ Motivo de cancelación (opcional):`);
             localStorage.setItem('v35_dismissedServiceIds', JSON.stringify(this.dismissedServiceIds));
             localStorage.setItem('v35_collectionNotes', JSON.stringify(this.collectionNotes));
             localStorage.setItem('v35_serviceCatalog', JSON.stringify(this.serviceCatalog));
+            localStorage.setItem('v35_extraCatalog', JSON.stringify(this.extraCatalog || []));
             localStorage.setItem('v35_estimates', JSON.stringify(this.estimates));
             localStorage.setItem('v35_nominaTotales', JSON.stringify(this.nominaTotales));
 
@@ -23785,11 +24114,23 @@ Motivo de cancelación (opcional):`);
         const fechas = this._nxeSemana(monStr);
         const grupos = Object.keys(this.grupos || {});
         const porEmp = {};
-        const add = (id, fecha, g, cli, monto) => {
+        const add = (id, fecha, g, cli, monto, noCuenta) => {
             const k = String(id);
             if (!porEmp[k]) porEmp[k] = { id: k, total: 0, servicios: 0, detalle: [] };
-            porEmp[k].total += monto; porEmp[k].servicios += 1;
+            porEmp[k].total += monto; if (!noCuenta) porEmp[k].servicios += 1;
             porEmp[k].detalle.push({ fecha, g, cli, monto });
+        };
+        // 2026-12-04: cargos extra hechos por UNA persona → su % solo para ella;
+        // producto → no entra a nómina (se lista con pago $0 para que cuadre lo facturado).
+        const xtAparte = (s, g, cliNom, lista) => {
+            this._xtDePersona(s).forEach(x => {
+                if (!(this.emps || []).some(e => String(e.id) === x.empId)) return;
+                const m = x.monto * pctDe(x.empId);
+                add(x.empId, s.date, g, cliNom + ' ➕ ' + x.en, m, true);
+                lista.push({ cli: cliNom + ' ➕ ' + x.en + ' (' + (((this.emps || []).find(e => String(e.id) === x.empId) || {}).name || '').split(' ')[0] + ')', precio: x.monto, pago: m, cadaUno: m });
+            });
+            const prod = this._xtProducto(s);
+            if (prod > 0) lista.push({ cli: cliNom + ' ➕ producto', precio: prod, pago: 0, cadaUno: 0 });
         };
         const dias = fechas.map(fecha => {
             const delDia = (this.servs || []).filter(s => s.date === fecha && !s.cancelled);
@@ -23808,24 +24149,29 @@ Motivo de cancelación (opcional):`);
                 const pesos = {}; presentes.forEach(id => { const t = parseFloat(tiempos[id]); pesos[id] = (isNaN(t) ? 100 : t); });
                 const sumaPesos = presentes.reduce((a, id) => a + pesos[id], 0);
                 const porPersona = {}; presentes.forEach(id => porPersona[id] = 0);
+                const _xtLineas = [];
                 const servicios = svs.map(s => {
                     const cli = (this.clis || []).find(c => String(c.id) === String(s.cliId)) || {};
-                    const precio = this.nmPricePerVisit(cli);
+                    const precio = this.nmPricePerVisit(cli) + this._xtMontoGrupo(s); // + extra hecho por el grupo
+                    xtAparte(s, g, cli.name || s.cliId, _xtLineas);
                     // Parte de cada quien = precio × su peso de tiempo; cobra SU % de esa parte.
                     let pago = 0;
                     presentes.forEach(id => { const m = sumaPesos > 0 ? precio * pesos[id] / sumaPesos * pctDe(id) : 0; porPersona[id] += m; pago += m; add(id, fecha, g, cli.name || s.cliId, m); });
                     if (sumaPesos <= 0) pago = precio * pct; // nadie marcado: para el aviso de "sin asignar"
                     return { cli: cli.name || s.cliId, precio, pago };
                 });
+                servicios.push(..._xtLineas);
                 gruposDia.push({ g, roster, presentes: sumaPesos > 0 ? presentes : [], pesos, porPersona, servicios });
             });
             // Servicios asignados directo a UN empleado (no a un grupo): todo el % para él
             delDia.filter(s => !grupos.includes(s.empId) && (this.emps || []).some(e => String(e.id) === String(s.empId))).forEach(s => {
                 const cli = (this.clis || []).find(c => String(c.id) === String(s.cliId)) || {};
-                const precio = this.nmPricePerVisit(cli);
+                const precio = this.nmPricePerVisit(cli) + this._xtMontoGrupo(s);
                 const pInd = precio * pctDe(s.empId);
                 add(s.empId, fecha, '(individual)', cli.name || s.cliId, pInd);
-                gruposDia.push({ g: '(individual)', roster: [String(s.empId)], presentes: [String(s.empId)], servicios: [{ cli: cli.name || s.cliId, precio, pago: pInd, cadaUno: pInd }] });
+                const _lsInd = [{ cli: cli.name || s.cliId, precio, pago: pInd, cadaUno: pInd }];
+                xtAparte(s, '(individual)', cli.name || s.cliId, _lsInd);
+                gruposDia.push({ g: '(individual)', roster: [String(s.empId)], presentes: [String(s.empId)], servicios: _lsInd });
             });
             return { fecha, grupos: gruposDia };
         });
@@ -24163,7 +24509,7 @@ Motivo de cancelación (opcional):`);
                 const savedPrice = weekData && weekData.prices && weekData.prices[idx] !== undefined ? weekData.prices[idx] : null;
                 // SIEMPRE usar el precio actual de la base de datos del cliente
                 // (ya no se prioriza ningún valor guardado de semanas anteriores)
-                const precio = this.nmPricePerVisit(cli);
+                const precio = this.nmPricePerVisit(cli) + this._xtMontoGrupo(s); // 2026-12-04: + extra del grupo
                 const soloHrsChecked = weekData && weekData.soloHrs && weekData.soloHrs[idx];
                 // ÷ Empleados: precargado con número del grupo, editable
                 const savedEmp = weekData && weekData.emps && weekData.emps[idx] !== undefined ? weekData.emps[idx] : null;
@@ -24182,6 +24528,9 @@ Motivo de cancelación (opcional):`);
                         : (selGroups.find(g => (this.grupos[g] || []).map(String).includes(String(s.empId))) || '');
                     if (gSvc) propLabel += ' · ' + gSvc;
                 }
+                // 2026-12-04: cargos extra
+                if (this._xtMontoGrupo(s) > 0) propLabel += ` <span style="color:#d8b4fe;font-size:0.78rem;">(incluye ➕$${this._xtMontoGrupo(s).toFixed(2)} extra)</span>`;
+                if (this._xtDePersona(s).length) propLabel += ` <span style="color:#fca5a5;font-size:0.78rem;" title="Se paga en Nómina por empleado">(➕ ${this._xtDePersona(s).map(x => x.en + ' $' + x.monto.toFixed(2) + ' → ' + ((((this.emps || []).find(e => String(e.id) === x.empId) || {}).name || '').split(' ')[0])).join(', ')}: no incluido aquí)</span>`;
                 html += `<tr style="border-bottom:1px solid #374151;">
                     <td style="padding:8px;color:#94a3b8;">${dayLabel}</td>
                     <td style="padding:8px;">${propLabel}</td>
