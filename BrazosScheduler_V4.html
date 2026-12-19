@@ -774,6 +774,11 @@ document.getElementById('pwaManifest').href=URL.createObjectURL(new Blob([JSON.s
             font-size: 0.7rem;
         }
 
+
+/* 2026-12-19: botón X de los buscadores de cliente (se oculta si el campo está vacío) */
+.cli-x-btn{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:none;background:#e9ecef;color:#555;width:20px;height:20px;border-radius:50%;font-size:0.72rem;line-height:20px;padding:0;cursor:pointer;text-align:center;}
+.cli-x-btn:hover{background:#dc3545;color:#fff;}
+input:placeholder-shown + .cli-x-btn{display:none;}
 </style>
 </head>
 <body>
@@ -910,7 +915,9 @@ document.getElementById('pwaManifest').href=URL.createObjectURL(new Blob([JSON.s
                 <div style="position:relative;flex:1;min-width:160px;">
                     <input type="text" id="searchCliText" placeholder="🔍 Buscar cliente..." autocomplete="off"
                         oninput="app.filterCalendarSearch(this.value)"
-                        style="width:100%;padding:8px 10px;border:2px solid #ddd;border-radius:8px;font-size:0.85rem;box-sizing:border-box;">
+                        style="width:100%;padding:8px 30px 8px 10px;border:2px solid #ddd;border-radius:8px;font-size:0.85rem;box-sizing:border-box;">
+                    <!-- 2026-12-19 (Ranu): X para borrar el cliente filtrado de un clic -->
+                    <button type="button" class="cli-x-btn" title="Quitar filtro de cliente" onclick="app._selectCalendarCli('all','TODOS','')">✕</button>
                     <div id="searchCliDropdown" style="display:none;position:absolute;top:100%;left:0;right:0;background:white;border:1px solid #ddd;border-radius:6px;max-height:200px;overflow-y:auto;z-index:500;box-shadow:0 4px 12px rgba(0,0,0,0.15);">
                     </div>
                 </div>
@@ -2009,7 +2016,7 @@ function getTextColor(bgColor) {
 // 2026-10-14: número de versión del Scheduler. SUBIRLO en cada versión nueva.
 // Si Drive fue escrito por una versión MÁS NUEVA que esta, esta copia es vieja:
 // queda en solo lectura (no sube nada) y muestra un aviso rojo.
-const SCHED_BUILD = '2026-12-04.2';
+const SCHED_BUILD = '2026-12-19.1';
 
 // 2026-10-14: recargar la app desde un botón (en iPhone es latoso cerrarla y abrirla).
 // Agrega ?r=<hora> para que el teléfono baje la versión más reciente y no use la guardada.
@@ -4509,6 +4516,69 @@ div.onclick = (e) => { e.stopPropagation(); this.openModal(s); };
             });
         }
         dropdown.style.display = 'block';
+    }
+
+    // ── 2026-12-19 (Ranu): buscador dinámico de cliente en Facturación → Generar ──
+    // Filtra mientras escribes (nombre, propiedad, ciudad o dirección, sin acentos) y al
+    // elegir pone el valor en el select #invoiceClient de siempre, así todo lo demás sigue igual.
+    _invCliEtiqueta(id) {
+        const c = (this.clis || []).find(x => String(x.id) === String(id));
+        if (!c) return '';
+        return c.name + ((c.propId && c.propId !== c.name) ? ' — ' + c.propId : '');
+    }
+    _invCliNorm(t) { return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+    _invCliBuscar(val) {
+        const dd = document.getElementById('invoiceClientDropdown'); if (!dd) return;
+        const sel = document.getElementById('invoiceClient');
+        const palabras = this._invCliNorm(val).trim().split(/\s+/).filter(Boolean);
+        const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+        const lista = (this.clis || []).map(c => {
+            const prop = (c.propId && c.propId !== c.name) ? c.propId : '';
+            const txt = this._invCliNorm([c.name, prop, c.city, c.address].join(' '));
+            return { c, prop, txt };
+        }).filter(x => palabras.every(p => x.txt.includes(p)))
+          .sort((a, b) => String(a.c.name).localeCompare(String(b.c.name)) || String(a.prop).localeCompare(String(b.prop)));
+        this._invCliLista = lista.map(x => x.c);
+        this._invCliIdx = 0;
+        dd.innerHTML = lista.length
+            ? lista.slice(0, 80).map((x, k) => `<div data-id="${esc(x.c.id)}" class="inv-cli-item" onmousedown="event.preventDefault(); app._invCliElegir('${esc(x.c.id)}')"
+                 style="padding:7px 10px; cursor:pointer; font-size:0.88rem; border-bottom:1px solid #f1f3f5;${k === 0 ? 'background:#f0f7ff;' : ''}${sel && String(sel.value) === String(x.c.id) ? 'font-weight:700;' : ''}">${esc(x.c.name)}${x.prop ? ' — ' + esc(x.prop) : ''}${x.c.city ? ' <span style="color:#999;">· ' + esc(x.c.city) + '</span>' : ''}</div>`).join('')
+              + (lista.length > 80 ? `<div style="padding:6px 10px; color:#999; font-size:0.8rem;">… ${lista.length - 80} más, escribe más letras</div>` : '')
+            : '<div style="padding:10px; color:#999; font-size:0.85rem;">Sin resultados</div>';
+        dd.style.display = 'block';
+    }
+    _invCliTecla(e) {
+        const dd = document.getElementById('invoiceClientDropdown'); if (!dd) return;
+        const items = [...dd.querySelectorAll('.inv-cli-item')];
+        if (e.key === 'Escape') { dd.style.display = 'none'; return; }
+        if (!items.length) return;
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            this._invCliIdx = Math.max(0, Math.min(items.length - 1, (this._invCliIdx || 0) + (e.key === 'ArrowDown' ? 1 : -1)));
+            items.forEach((el, k) => el.style.background = k === this._invCliIdx ? '#f0f7ff' : '');
+            items[this._invCliIdx].scrollIntoView({ block: 'nearest' });
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            const el = items[this._invCliIdx || 0]; if (el) this._invCliElegir(el.dataset.id);
+        }
+    }
+    _invCliElegir(id) {
+        const sel = document.getElementById('invoiceClient');
+        const inp = document.getElementById('invoiceClientSearch');
+        const dd = document.getElementById('invoiceClientDropdown');
+        if (!sel) return;
+        sel.value = id;
+        const o = sel.options[sel.selectedIndex];
+        if (inp) inp.value = sel.value ? (this._invCliEtiqueta(sel.value) || (o ? o.textContent : '')) : '';
+        if (dd) dd.style.display = 'none';
+        try { this.autoSetPaymentTerms(); } catch (e) { console.warn(e); }
+    }
+    _invCliLimpiar() {
+        const sel = document.getElementById('invoiceClient');
+        const inp = document.getElementById('invoiceClientSearch');
+        if (sel) sel.value = '';
+        if (inp) { inp.value = ''; inp.focus(); }
+        this._invCliBuscar('');
     }
 
     _selectCalendarCli(id, name, searchVal) {
@@ -16887,6 +16957,16 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
         if (currentValue) {
             select.value = currentValue;
         }
+        // 2026-12-19: el buscador de arriba muestra el cliente elegido (o queda vacío)
+        { const _b = document.getElementById('invoiceClientSearch'); if (_b) _b.value = select.value ? this._invCliEtiqueta(select.value) : ''; }
+        // Otras partes de la app ponen el cliente directo en el select (Pendientes, Editar,
+        // Regenerar…). Mientras no se esté escribiendo, el buscador refleja lo que tenga el select.
+        if (!this._invCliSync) this._invCliSync = setInterval(() => {
+            const b = document.getElementById('invoiceClientSearch'), sl = document.getElementById('invoiceClient');
+            if (!b || !sl || document.activeElement === b) return;
+            const t = sl.value ? this._invCliEtiqueta(sl.value) : '';
+            if (b.value !== t) b.value = t;
+        }, 400);
         
         // Solo establecer fechas por defecto si NO hay fechas precargadas
         const startInput = document.getElementById('invoiceStart');
@@ -25451,7 +25531,16 @@ document.addEventListener('click', function(e) {
         <div id="invoiceTabGenerar" style="display: grid; gap: 12px;">
             <div>
                 <label style="font-weight: bold; display: block; margin-bottom: 5px; font-size: 0.9rem;">Cliente:</label>
-                <select id="invoiceClient" onchange="app.autoSetPaymentTerms()" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 0.9rem;">
+                <!-- 2026-12-19 (Ranu): búsqueda dinámica (antes el select solo saltaba al primero con esa letra) -->
+                <div style="position:relative; margin-bottom:6px;">
+                    <input type="text" id="invoiceClientSearch" placeholder="🔍 Escribe para buscar cliente..." autocomplete="off"
+                        oninput="app._invCliBuscar(this.value)" onfocus="app._invCliBuscar(this.value)"
+                        onkeydown="app._invCliTecla(event)" onblur="setTimeout(()=>{const d=document.getElementById('invoiceClientDropdown'); if(d) d.style.display='none';},200)"
+                        style="width:100%; padding:8px 30px 8px 8px; border:1px solid #ddd; border-radius:4px; font-size:0.9rem; box-sizing:border-box;">
+                    <button type="button" class="cli-x-btn" title="Borrar búsqueda" onclick="app._invCliLimpiar()">✕</button>
+                    <div id="invoiceClientDropdown" style="display:none; position:absolute; top:100%; left:0; right:0; background:white; border:1px solid #ddd; border-radius:0 0 6px 6px; max-height:240px; overflow-y:auto; z-index:9999; box-shadow:0 4px 12px rgba(0,0,0,0.1);"></div>
+                </div>
+                <select id="invoiceClient" onchange="app.autoSetPaymentTerms(); { const b=document.getElementById('invoiceClientSearch'); if (b) b.value = this.value ? app._invCliEtiqueta(this.value) : ''; }" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; font-size: 0.9rem;">
                     <option value="">-- Selecciona Cliente --</option>
                 </select>
             </div>
