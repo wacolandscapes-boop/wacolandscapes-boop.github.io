@@ -2016,7 +2016,7 @@ function getTextColor(bgColor) {
 // 2026-10-14: número de versión del Scheduler. SUBIRLO en cada versión nueva.
 // Si Drive fue escrito por una versión MÁS NUEVA que esta, esta copia es vieja:
 // queda en solo lectura (no sube nada) y muestra un aviso rojo.
-const SCHED_BUILD = '2026-12-19.1';
+const SCHED_BUILD = '2026-12-21.1';
 
 // 2026-10-14: recargar la app desde un botón (en iPhone es latoso cerrarla y abrirla).
 // Agrega ?r=<hora> para que el teléfono baje la versión más reciente y no use la guardada.
@@ -26309,7 +26309,7 @@ document.addEventListener('click', function(e) {
       <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
         <button onclick="app.actualizarGastosCF(true)">🔄 Actualizar</button>
         <button id="gcfBtnClave" onclick="app.configurarClaveGastosCF()">🔑 Clave</button>
-        <a href="BrazosGastos.html" target="_blank" rel="noopener">Abrir app de Gastos ↗</a>
+        <a href="https://wacolandscapes-boop.github.io/brazos-cleaning/BrazosGastos.html" target="_blank" rel="noopener">Abrir app de Gastos ↗</a><!-- 2026-12-21: dirección completa (antes relativa → 404 si el Scheduler se abre desde otra carpeta) -->
       </span></div>
     <div class="gcf-body"><div class="gcf-card">
       <div id="gcfAviso"></div>
