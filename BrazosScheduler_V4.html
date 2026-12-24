@@ -2016,7 +2016,7 @@ function getTextColor(bgColor) {
 // 2026-10-14: número de versión del Scheduler. SUBIRLO en cada versión nueva.
 // Si Drive fue escrito por una versión MÁS NUEVA que esta, esta copia es vieja:
 // queda en solo lectura (no sube nada) y muestra un aviso rojo.
-const SCHED_BUILD = '2026-12-21.1';
+const SCHED_BUILD = '2026-12-24.2';
 
 // 2026-10-14: recargar la app desde un botón (en iPhone es latoso cerrarla y abrirla).
 // Agrega ?r=<hora> para que el teléfono baje la versión más reciente y no use la guardada.
@@ -2744,7 +2744,7 @@ class Scheduler {
                             const textModeM = this.getTextMode(typeKeyM);
                             ev.style.color = textModeM === 'auto' ? getTextColor(bgColor) : (textModeM === 'white' ? '#fff' : '#000');
                             const showPropIdM = (c.type === 'airbnb' || c.type === 'unico' || c.type === 'construccion');
-                            const lblM = prioPrefixM + c.name + (c.city ? ' - ' + c.city : '') + (showPropIdM && c.propId ? ' / ' + c.propId : '');
+                            const lblM = prioPrefixM + c.name + (c.city ? ' - ' + c.city : '') + (showPropIdM && c.propId ? ' / ' + c.propId : '') + this._avisoFacturaMensual(s, c);
                             // Badge de grupo
                             const evGrp = s.grupo || Object.keys(this.grupos).find(g => this.grupos[g].includes(s.empId.toString())) || '';
                             const evLetra = evGrp.replace(/Grupo /i,'').trim();
@@ -2781,7 +2781,7 @@ class Scheduler {
                                 ev.style.backgroundColor = bgColorH;
                                 const textModeH = this.getTextMode(typeKeyH);
                                 ev.style.color = textModeH === 'auto' ? getTextColor(bgColorH) : (textModeH === 'white' ? '#fff' : '#000');
-                                const showPropH = (c.type === 'airbnb' || c.type === 'unico' || c.type === 'construccion'); const _cioH = (fCli !== 'all') ? this._getCheckInOut(dStr, s.id) : null; ev.textContent = (s.priority ? `${s.priority}. ` : '') + c.name + (c.city ? ' - ' + c.city : '') + (showPropH && c.propId ? ' / ' + c.propId : '') + (_cioH ? '  ▶ ' + this.fmt12(_cioH.checkin) : '');
+                                const showPropH = (c.type === 'airbnb' || c.type === 'unico' || c.type === 'construccion'); const _cioH = (fCli !== 'all') ? this._getCheckInOut(dStr, s.id) : null; ev.textContent = (s.priority ? `${s.priority}. ` : '') + c.name + (c.city ? ' - ' + c.city : '') + (showPropH && c.propId ? ' / ' + c.propId : '') + this._avisoFacturaMensual(s, c, true) + (_cioH ? '  ▶ ' + this.fmt12(_cioH.checkin) : '');
                                 ev.onclick = (e2) => { e2.stopPropagation(); this.openModal(s); };
                                 cell.insertBefore(ev, more);
                             });
@@ -3964,6 +3964,24 @@ Brazos Cleaning Services</textarea>
     }
 
     // ¿No se le debe generar Pendiente/factura? (por facturarse por fuera o por estar pausado)
+    // ── 2026-12-24 (Ranu): aviso en el calendario para clientes de recurrencia MENSUAL ──
+    // Servicio ya pasado (o de hoy), no cancelado, DESPUÉS del nombre (Ranu 12-24.2):
+    // ✔ blanca = su factura ya se envió (enviada/pagada/parcial) · ✖ roja = sin factura o
+    // factura generada sin enviar (status 'pendiente'). "No facturar"/suspendidos sin marca.
+    // texto=true → solo el carácter (para textContent).
+    _avisoFacturaMensual(s, c, texto) {
+        try {
+            if (!s || !c || s.cancelled || String(c.type || '') !== 'mensual') return '';
+            if (this._cliSinFacturar(c)) return '';
+            const hoy = new Date().toLocaleDateString('en-CA');
+            if (String(s.date || '') > hoy) return '';
+            const g = (this.generatedInvoices || []).find(g => g && g.status !== 'cancelada' && this._svcFacturado(s, [g]));
+            const roja = (tit) => texto ? ' ✖' : `<span title="${tit}" style="margin-left:4px;color:#e53935;font-weight:900;text-shadow:0 0 2px #fff,0 0 2px #fff;">✖</span>`;
+            if (!g) return roja('Servicio sin factura');
+            if (g.status === 'pendiente') return roja(`Factura #${g.invoiceNumber} generada, sin enviar`);
+            return texto ? ' ✔' : `<span title="Factura #${g.invoiceNumber} enviada" style="margin-left:4px;color:#fff;font-weight:900;text-shadow:0 0 2px #000,0 0 2px #000;">✔</span>`;
+        } catch (e) { return ''; }
+    }
     _cliSinFacturar(cli) {
         return !!(cli && (cli.excludeInvoicing || cli.servicePaused));
     }
@@ -4117,7 +4135,7 @@ Brazos Cleaning Services</textarea>
                 const propPart = showPropId && c.propId ? ` - ${c.propId}` : '';
                 // 2026-10-31 (Ranu): tarjeta en renglones — Cliente / Dirección / Entrada y
                 // salida registradas / Nota (si aplica).
-                const mainLine = `${prioPrefix}${c.name}${propPart}`;
+                const mainLine = `${prioPrefix}${c.name}${propPart}${this._avisoFacturaMensual(s, c)}`;
                 const _dir = [c.address, c.city].filter(Boolean).join(', ');
                 const addrLine = _dir ? `<div class="ev-addr">${_dir}</div>` : '';
                 const timeLine = (s.timeStart || s.timeEnd)
