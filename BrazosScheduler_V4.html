@@ -659,6 +659,14 @@ document.getElementById('pwaManifest').href=URL.createObjectURL(new Blob([JSON.s
             gap: 10px;
             align-items: center;
         }
+        /* 2026-12-24 (Ranu): en el celular (pantalla angosta) los filtros quedaban fuera de la
+           pantalla y no se veía "Buscar cliente". Ahora bajan a su propio renglón y se acomodan. */
+        @media (max-width: 1100px) {
+            .header-row-2-final { grid-template-columns: 1fr; gap: 8px; }
+            .header-row-2-final .left-spacer { display: none; }
+            .filters-right { flex-wrap: wrap; justify-content: center; }
+            .filters-right #searchCliText { min-width: 220px; }
+        }
         
         .filter-dropdown-btn {
             padding: 6px 12px;
@@ -846,6 +854,7 @@ input:placeholder-shown + .cli-x-btn{display:none;}
                 
 
 
+                <button class="btn-action" onclick="abrirAyudaSched()" title="Manual de ayuda del Scheduler" style="background:#5d6d7e; color:white;">❓ Ayuda</button>
                 <button class="btn-action" id="driveSyncBtn" onclick="app.driveSync()" style="background:#4285f4; color:white;">☁️ <span id="driveSyncLabel">Drive</span></button>
                 <span id="schedUserChip" style="display:none;align-items:center;gap:6px;font-size:0.8rem;color:#555;white-space:nowrap;"><span id="schedUserName"></span><button onclick="schedCerrarSesion()" style="background:none;border:1px solid #e74c3c;color:#e74c3c;border-radius:6px;padding:2px 8px;cursor:pointer;font-size:0.75rem;font-weight:700;">🔌 Salir</button></span>
                 <button onclick="app.openEmergencyModal()" title="Crear Servicio de Emergencia"
@@ -1223,6 +1232,7 @@ input:placeholder-shown + .cli-x-btn{display:none;}
                 <button class="btn" onclick="app.showSec('secEmp')" style="background:#2c3e50; color:white">👥 Empleados</button>
                 <button class="btn" onclick="app.showSec('secCli')" style="background:#2c3e50; color:white">🏠 Clientes</button>
                 <button class="btn" onclick="app.showSec('secConfig')" style="background:#2c3e50; color:white">🎨 Config. Series</button>
+                <button class="btn" onclick="app.closeCatalog(); app.openProgramarAnio();" style="background:#27ae60; color:white" title="Continuar las series de los clientes recurrentes en el año siguiente">📅 Programar año</button>
                 <button class="btn" onclick="app.showSec('secGrupos')" style="background:#2c3e50; color:white">👥 Grupos</button>
                 <button class="btn" onclick="app.showSec('secServiceCatalog')" style="background:#16a085; color:white">📐 Catálogo Servicios</button>
                 <button class="btn" onclick="app.showSec('secExtraCatalog')" style="background:#7b1fa2; color:white">➕ Cargos Extra</button>
@@ -1326,6 +1336,14 @@ input:placeholder-shown + .cli-x-btn{display:none;}
                                         ✏️ Abrir sus facturas como Manual (editar descripción y precio)
                                     </label>
                                     <div style="font-size:0.72rem; color:#1e40af; margin-top:2px;">Actívala para clientes como 254 Lawns o JGM cuya factura quieres editar a mano. Construcción y servicio único ya se abren en Manual solos, sin necesidad de esto.</div>
+                                </div>
+                                <!-- 2026-12-24 (Ranu): clientes que reciben su factura por CORREO POSTAL -->
+                                <div style="grid-column:span 2; background:#fff4e5; border:1px solid #e67e22; border-radius:6px; padding:8px; margin-top:6px;">
+                                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; font-weight:700; color:#a04000; cursor:pointer;">
+                                        <input type="checkbox" id="cliCorreoPostal" style="width:auto;">
+                                        📮 Enviar su factura por correo postal
+                                    </label>
+                                    <div style="font-size:0.72rem; color:#a04000; margin-top:2px;">Al facturar sale un aviso para imprimirla, y en Enviadas queda "📮 Por enviar por correo" hasta que confirmes que ya se mandó.</div>
                                 </div>
                                 <!-- 2026-11-16 (Ranu): COBRO COMPARTIDO — p. ej. la casa de Joe Maxwell: su factura mensual
                                      es una mitad y la otra mitad la paga JGM Properties. -->
@@ -2016,7 +2034,7 @@ function getTextColor(bgColor) {
 // 2026-10-14: número de versión del Scheduler. SUBIRLO en cada versión nueva.
 // Si Drive fue escrito por una versión MÁS NUEVA que esta, esta copia es vieja:
 // queda en solo lectura (no sube nada) y muestra un aviso rojo.
-const SCHED_BUILD = '2026-12-24.2';
+const SCHED_BUILD = '2026-12-26.2';
 
 // 2026-10-14: recargar la app desde un botón (en iPhone es latoso cerrarla y abrirla).
 // Agrega ?r=<hora> para que el teléfono baje la versión más reciente y no use la guardada.
@@ -5026,6 +5044,172 @@ div.onclick = (e) => { e.stopPropagation(); this.openModal(s); };
         if (this.updateCobrosBadge) this.updateCobrosBadge();
         alert('✅ Cancelada(s): ' + nums + '\nQuedan como 🚫 Cancelada.');
         this.openRevisarFacturasDuplicadas();
+    }
+
+    // ══ 2026-12-26 (Ranu): 📅 PROGRAMAR AÑO SIGUIENTE ═══════════════════════════════════
+    // Continúa en el año elegido (todo el año) cada serie ACTIVA de los clientes recurrentes,
+    // a partir de su ÚLTIMO servicio, con su misma recurrencia, grupo, horario y día de la
+    // semana. Mensuales: según cada cliente (si sus últimos servicios caen el mismo día de la
+    // semana → "2do martes"; si no → mismo número de día). 2x semana: los mismos 2 días.
+    // Precio = precio actual del cliente. Festivos: se crean normal pero se AVISAN en la vista
+    // previa. Nada se crea hasta dar "Crear"; las series que ya tienen servicios en ese año se
+    // saltan (no duplica).
+    _paFestivos(y) {
+        const f = (m, d) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const nth = (m, wd, n) => { const d = new Date(y, m - 1, 1); let c = 0; while (true) { if (d.getDay() === wd && ++c === n) return f(m, d.getDate()); d.setDate(d.getDate() + 1); } };
+        const lastMon = (m) => { const d = new Date(y, m, 0); while (d.getDay() !== 1) d.setDate(d.getDate() - 1); return f(m, d.getDate()); };
+        return { [f(1, 1)]: 'Año Nuevo', [lastMon(5)]: 'Memorial Day', [f(7, 4)]: '4 de julio', [nth(9, 1, 1)]: 'Labor Day', [nth(11, 4, 4)]: 'Thanksgiving', [f(12, 25)]: 'Navidad' };
+    }
+    _paCalcular(Y) {
+        const ini = `${Y}-01-01`, fin = `${Y}-12-31`;
+        const corteActiva = `${Y - 1}-11-01`;
+        const recurrentes = ['semanal', 'quincenal', 'cada3semanas', 'mensual', '2xsemana', '3xsemana', 'diario'];
+        const fest = this._paFestivos(Y);
+        const DS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+        const ORD = ['', '1er', '2do', '3er', '4to', '5to'];
+        const filas = [];
+        (this.clis || []).forEach(cli => {
+            const tipo = cli.type || '';
+            if (!recurrentes.includes(tipo)) return;
+            const mios = (this.servs || []).filter(s => String(s.cliId) === String(cli.id) && !s.cancelled && s.date);
+            if (!mios.length) return;
+            const series = {};
+            mios.forEach(s => { const k = s.serieId || ('sinSerie_' + (s.grupo || s.empId || '')); (series[k] = series[k] || []).push(s); });
+            Object.keys(series).forEach(k => {
+                const arr = series[k].slice().sort((a, b) => a.date.localeCompare(b.date));
+                // Si la serie ya llega a parte del año, se sigue desde su último servicio y solo
+                // se completa lo que falta (no se duplica lo que ya existe).
+                const antes = arr.filter(s => s.date <= fin);
+                if (!antes.length) return;
+                const last = antes[antes.length - 1];
+                const fila = { key: k, cli, tipo, last, nuevos: [], festivos: [], nota: '', marcar: true };
+                const fl = d => { const p = d.split('-'); return p[1] + '/' + p[2]; };
+                if (last.date >= `${Y}-12-01` && last.date >= ini) { fila.nota = `ya tiene servicios hasta ${fl(last.date)}/${Y}`; fila.marcar = false; fila.bloq = true; }
+                else if (last.date >= ini) fila.nota = `ya tiene hasta ${fl(last.date)}; se completa el resto del año`;
+                else if (cli.servicePaused) { fila.nota = 'cliente suspendido'; fila.marcar = false; }
+                else if (last.date < corteActiva) { fila.nota = 'sin servicios recientes (serie terminada)'; fila.marcar = false; }
+                // patrón
+                const ult = antes.slice(-4).map(s => new Date(s.date + 'T12:00:00'));
+                let days2x = null, monthlyType = null, baseDate = last.date, patron = '';
+                let dLast = new Date(last.date + 'T12:00:00');
+                // 2026-12-26: día HABITUAL de la semana (el más repetido en sus últimos 8). Si el
+                // último servicio se movió (ej. Navidad: jueves → miércoles), la serie de ${Y}
+                // sigue desde su día habitual, en la MISMA semana (no rompe la quincena).
+                const cntDia = {}; antes.slice(-8).forEach(s => { const d = new Date(s.date + 'T12:00:00').getDay(); cntDia[d] = (cntDia[d] || 0) + 1; });
+                const diasOrden = Object.keys(cntDia).map(Number).sort((a, b) => cntDia[b] - cntDia[a]);
+                if (['semanal', 'quincenal', 'cada3semanas'].includes(tipo) && diasOrden.length && dLast.getDay() !== diasOrden[0]) {
+                    const lun = new Date(dLast); lun.setDate(lun.getDate() - ((lun.getDay() + 6) % 7));
+                    const ajust = new Date(lun); ajust.setDate(lun.getDate() + ((diasOrden[0] + 6) % 7));
+                    fila.movido = { de: last.date, a: ajust.toLocaleDateString('en-CA') };
+                    dLast = ajust; baseDate = fila.movido.a;
+                    fila.nota = (fila.nota ? fila.nota + ' · ' : '') + `su último servicio se movió de día; se usa su día habitual (${DS[diasOrden[0]]})`;
+                }
+                if (tipo === '2xsemana') {
+                    const ds = diasOrden.slice(0, 2).sort(); // los 2 días más repetidos
+                    days2x = ds.length === 2 ? ds : [1, 4];
+                    patron = DS[days2x[0]] + ' y ' + DS[days2x[1]];
+                } else if (tipo === '3xsemana') patron = 'Lun, Mié y Vie';
+                else if (tipo === 'diario') patron = 'Lun a Vie';
+                else if (tipo === 'mensual') {
+                    const mismaSemana = ult.length >= 2 && ult.every(x => x.getDay() === ult[0].getDay());
+                    const mismoNum = ult.length >= 2 && ult.every(x => x.getDate() === ult[0].getDate());
+                    monthlyType = (mismaSemana && !mismoNum) ? 'weekday' : 'day';
+                    if (monthlyType === 'weekday') patron = 'cada ' + ORD[Math.ceil(dLast.getDate() / 7)] + ' ' + DS[dLast.getDay()];
+                    else {
+                        // número de día más repetido (el último pudo moverse por fin de semana)
+                        const cnt = {}; ult.forEach(x => cnt[x.getDate()] = (cnt[x.getDate()] || 0) + 1);
+                        const dia = parseInt(Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a] || b - a)[0]);
+                        const ym = last.date.slice(0, 8);
+                        const ultimoDiaMes = new Date(dLast.getFullYear(), dLast.getMonth() + 1, 0).getDate();
+                        baseDate = ym + String(Math.min(dia, ultimoDiaMes)).padStart(2, '0');
+                        patron = 'cada día ' + dia + ' del mes';
+                    }
+                } else patron = DS[dLast.getDay()] + ' · ' + ({ semanal: 'cada semana', quincenal: 'cada 2 semanas', cada3semanas: 'cada 3 semanas' }[tipo] || tipo);
+                fila.patron = patron;
+                const base = { id: 0, cliId: cli.id, empId: last.empId || '', grupo: last.grupo || last.empId || '', date: baseDate,
+                    timeStart: last.timeStart || '', timeEnd: last.timeEnd || '', name: last.name || cli.serviceType || 'Cleaning Service',
+                    priority: last.priority || '', customColor: last.customColor || null, airbnbNote: '', cancelled: false,
+                    serieId: last.serieId || ('serie_' + Date.now() + '_' + String(cli.id).slice(-4)), price: this.pricePerService(cli) };
+                const guard = this.servs, guardP = this.pattern2x;
+                try { this.servs = []; this.genSerie(base, tipo, fin, days2x, monthlyType); fila.nuevos = this.servs.filter(s => s.date >= ini && s.date <= fin && s.date > last.date); }
+                finally { this.servs = guard; this.pattern2x = guardP; }
+                fila.festivos = fila.nuevos.filter(s => fest[s.date]).map(s => ({ date: s.date, nombre: fest[s.date] }));
+                if (!fila.nuevos.length && fila.marcar) { fila.nota = (fila.nota ? fila.nota + ' · ' : '') + 'no falta ninguna fecha'; fila.marcar = false; }
+                filas.push(fila);
+            });
+        });
+        filas.sort((a, b) => (a.cli.name || '').localeCompare(b.cli.name || '') || a.last.date.localeCompare(b.last.date));
+        return filas;
+    }
+    openProgramarAnio(Y) {
+        const hoy = new Date();
+        Y = parseInt(Y) || (hoy.getMonth() >= 9 ? hoy.getFullYear() + 1 : hoy.getFullYear());
+        const filas = this._paCalcular(Y);
+        this._paFilas = filas; this._paY = Y;
+        const fmt = d => { const p = d.split('-'); return p[1] + '/' + p[2] + '/' + p[0]; };
+        const DS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+        const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const nFest = filas.filter(f => f.marcar).reduce((s, f) => s + f.festivos.length, 0);
+        const rows = filas.map((f, i) => `<tr style="border-bottom:1px solid #eee;${f.marcar ? '' : 'color:#999;'}">
+            <td><input type="checkbox" class="pa-chk" data-i="${i}" ${f.marcar ? 'checked' : ''} ${f.bloq ? 'disabled' : ''} onchange="app._paTotales()"></td>
+            <td><b>${esc(f.cli.name)}</b>${f.cli.propId ? '<br><span style="font-size:0.72rem;color:#888;">' + esc(f.cli.propId) + '</span>' : ''}</td>
+            <td>${esc(f.tipo)}</td>
+            <td>${esc(f.last.grupo || f.last.empId || '—')}</td>
+            <td>${fmt(f.last.date)} <span style="color:#888;">${DS[new Date(f.last.date + 'T12:00:00').getDay()]}</span></td>
+            <td>${esc(f.patron)}</td>
+            <td>${f.nuevos.length ? fmt(f.nuevos[0].date) : '—'}</td>
+            <td style="text-align:center;font-weight:700;">${f.nuevos.length}</td>
+            <td style="font-size:0.75rem;">${f.festivos.length ? '<span style="color:#d35400;font-weight:700;">⚠️ ' + f.festivos.map(x => fmt(x.date).slice(0, 5) + ' ' + x.nombre).join(', ') + '</span>' : ''}${f.nota ? (f.festivos.length ? '<br>' : '') + '<span style="color:#7f8c8d;">' + esc(f.nota) + '</span>' : ''}</td>
+        </tr>`).join('');
+        document.getElementById('programarAnioOverlay')?.remove();
+        const ov = document.createElement('div');
+        ov.id = 'programarAnioOverlay';
+        ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;padding:16px;';
+        ov.innerHTML = `<div style="background:#fff;border-radius:12px;width:min(1150px,100%);max-height:90vh;display:flex;flex-direction:column;box-shadow:0 10px 40px rgba(0,0,0,0.3);">
+            <div style="padding:14px 18px;border-bottom:1px solid #eee;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                <h3 style="margin:0;color:#2c3e50;">📅 Programar servicios ${Y}</h3>
+                <span style="font-size:0.85rem;">Año: <select onchange="app.openProgramarAnio(this.value)" style="width:auto;padding:4px 8px;margin:0;display:inline-block;">${[Y - 1, Y, Y + 1].map(y => `<option ${y === Y ? 'selected' : ''}>${y}</option>`).join('')}</select>
+                <button onclick="document.getElementById('programarAnioOverlay').remove()" style="background:#ecf0f1;border:none;border-radius:6px;padding:6px 12px;cursor:pointer;margin-left:8px;">✕</button></span>
+            </div>
+            <div style="padding:10px 18px;font-size:0.82rem;color:#555;background:#f8f9fa;">Cada serie sigue desde su <b>último servicio</b>, con el mismo grupo, horario, recurrencia y <b>día de la semana</b>, del 01/01 al 12/31/${Y}. Precio: el actual de cada cliente. Si una serie ya tiene parte de ${Y}, solo se completa lo que falta.${nFest ? ` <b style="color:#d35400;">⚠️ ${nFest} servicio(s) caen en día festivo</b> (se crean; muévelos tú si hace falta).` : ''}</div>
+            <div style="padding:6px 18px;overflow:auto;flex:1;">
+                <table style="width:100%;border-collapse:collapse;font-size:0.84rem;">
+                    <thead><tr style="text-align:left;background:#f1f3f5;"><th><input type="checkbox" onchange="document.querySelectorAll('.pa-chk:not(:disabled)').forEach(c=>c.checked=this.checked);app._paTotales()"></th><th>Cliente</th><th>Tipo</th><th>Grupo</th><th>Último servicio</th><th>Patrón</th><th>1er ${Y}</th><th>#</th><th>Avisos</th></tr></thead>
+                    <tbody>${rows || '<tr><td colspan="9" style="padding:20px;text-align:center;color:#888;">No hay series recurrentes para programar.</td></tr>'}</tbody>
+                </table>
+            </div>
+            <div style="padding:12px 18px;border-top:1px solid #eee;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+                <span id="paTotales" style="font-size:0.88rem;color:#2c3e50;"></span>
+                <button onclick="app._paCrear()" style="background:#27ae60;color:#fff;border:none;border-radius:8px;padding:10px 18px;cursor:pointer;font-weight:700;">✅ Crear servicios</button>
+            </div></div>`;
+        document.body.appendChild(ov);
+        this._paTotales();
+    }
+    _paTotales() {
+        const sel = [...document.querySelectorAll('.pa-chk:checked')].map(c => this._paFilas[+c.dataset.i]);
+        const n = sel.reduce((s, f) => s + f.nuevos.length, 0);
+        const el = document.getElementById('paTotales');
+        if (el) el.innerHTML = `<b>${sel.length}</b> serie(s) seleccionada(s) · <b>${n}</b> servicio(s) a crear`;
+    }
+    _paCrear() {
+        const Y = this._paY;
+        const sel = [...document.querySelectorAll('.pa-chk:checked')].map(c => this._paFilas[+c.dataset.i]).filter(f => f && !f.bloq);
+        const n = sel.reduce((s, f) => s + f.nuevos.length, 0);
+        if (!n) { alert('No hay nada seleccionado.'); return; }
+        if (!confirm(`Crear ${n} servicio(s) de ${Y} para ${sel.length} serie(s)?\n\nSe agregan al calendario. Si algo sale mal, se pueden borrar con "Eliminar este y futuros" de cada serie.`)) return;
+        // re-verificar contra lo actual (por si otra PC ya agregó servicios de ese año)
+        let creados = 0, saltadas = 0;
+        sel.forEach(f => {
+            const ya = this.servs.some(s => String(s.cliId) === String(f.cli.id) && !s.cancelled && s.date > f.last.date && s.date <= `${Y}-12-31` &&
+                (s.serieId || ('sinSerie_' + (s.grupo || s.empId || ''))) === f.key);
+            if (ya) { saltadas++; return; } // otra PC ya la extendió
+            f.nuevos.forEach(s => { this.servs.push(s); creados++; });
+        });
+        try { this.logServiceChange && this.logServiceChange('programar_anio', { cliId: '', date: `${Y}-01-01` }, `Programar ${Y}: ${creados} servicios`); } catch (e) {}
+        this.save();
+        this.render();
+        document.getElementById('programarAnioOverlay')?.remove();
+        alert(`✅ Listo: ${creados} servicio(s) de ${Y} creados.` + (saltadas ? `\n${saltadas} serie(s) se saltaron porque mientras tanto ya tenían servicios nuevos.` : ''));
     }
 
     _detectarDuplicados() {
@@ -9460,6 +9644,11 @@ div.onclick = (e) => { e.stopPropagation(); this.openModal(s); };
                             const d = inv.deliveredAt.split('-');
                             return `<div onclick="app.confirmarEntregaFactura('${_idE}')" title="Clic para editar la entrega" style="font-size:0.68rem;color:#27ae60;margin-top:2px;cursor:pointer;">📬 Entregada ${d[1]}/${d[2]} · ${inv.deliveredVia || ''}</div>`;
                         }
+                        // 2026-12-24: impresa para mandar por CORREO POSTAL y todavía sin confirmar envío
+                        if ((inv.mailPending || this._cliCorreoPostal(inv)) && inv.status !== 'pagada') {
+                            const p = String((inv.mailPending && inv.mailPending.at) || '').split('-');
+                            return `<div style="font-size:0.7rem;color:#d35400;font-weight:700;margin-top:2px;">📮 Por enviar por correo${inv.mailPending && p.length === 3 ? ' (impresa ' + p[1] + '/' + p[2] + ')' : ' (falta imprimir)'} · <a href="#" onclick="event.preventDefault();app.confirmarEntregaFactura('${_idE}')" style="color:#d35400;text-decoration:underline;">¿ya se mandó?</a></div>`;
+                        }
                         // Solo las IMPRESAS (desde 2026-10-03) muestran el aviso en la fila, discreto
                         // y en gris; las viejas sin dato se ven con el filtro "Entrega sin confirmar".
                         if (!this._entregaPendiente(inv) || inv.sendChannel !== 'impresa') return '';
@@ -10732,6 +10921,16 @@ div.onclick = (e) => { e.stopPropagation(); this.openModal(s); };
         return (this.generatedInvoices || []).find(i => parseInt(i.invoiceNumber) === num && i.clientName === nom) || null;
     }
 
+    // ── 2026-12-24 (Ranu): clientes con "📮 Enviar su factura por correo postal" en la ficha.
+    // Al imprimir su factura → inv.mailPending = {at}; en Enviadas sale "📮 Por enviar por
+    // correo" hasta que se confirme la entrega (Correo postal).
+    _cliCorreoPostal(inv) {
+        if (!inv) return false;
+        const ids = (inv.clientIds || []).map(String);
+        const cli = (this.clis || []).find(c => ids.includes(String(c.id))) || (this.clis || []).find(c => c.name === inv.clientName);
+        return !!(cli && cli.correoPostal);
+    }
+
     _marcarCanalEnvio(inv, canal) {
         if (!inv) return;
         inv.sendChannel = canal; // 'email' | 'impresa'
@@ -10754,7 +10953,7 @@ div.onclick = (e) => { e.stopPropagation(); this.openModal(s); };
         if (!inv) return;
         document.getElementById('entregaFacturaModal')?.remove();
         const hoy = new Date().toLocaleDateString('en-CA');
-        const via = inv.deliveredVia || (inv.sendChannel === 'impresa' ? 'en mano' : 'en mano');
+        const via = inv.deliveredVia || (inv.mailPending ? 'correo postal' : 'en mano');
         const opciones = [['en mano','🤝 En mano'],['correo postal','✉️ Correo postal'],['email','📧 Email'],['mensaje de texto','💬 Mensaje de texto'],['otro','Otro']];
         const m = document.createElement('div');
         m.id = 'entregaFacturaModal';
@@ -10788,6 +10987,7 @@ div.onclick = (e) => { e.stopPropagation(); this.openModal(s); };
         } else {
             inv.deliveredAt = document.getElementById('entregaFecha')?.value || new Date().toLocaleDateString('en-CA');
             inv.deliveredVia = document.getElementById('entregaVia')?.value || 'en mano';
+            delete inv.mailPending; // 2026-12-24: ya se mandó/entregó
         }
         document.getElementById('entregaFacturaModal')?.remove();
         this.save();
@@ -14644,6 +14844,7 @@ if(s === 'secEmpresa') {
                 const cobraImpuestos = document.getElementById('cliApplyTax') ? document.getElementById('cliApplyTax').checked : (this.clis[idx].cobraImpuestos !== false);
                 const excludeInvoicing = document.getElementById('cliExcludeInvoicing') ? document.getElementById('cliExcludeInvoicing').checked : (this.clis[idx].excludeInvoicing || false);
                 const abrirManual = document.getElementById('cliAbrirManual') ? document.getElementById('cliAbrirManual').checked : (this.clis[idx].abrirManual || false);
+                const correoPostal = document.getElementById('cliCorreoPostal') ? document.getElementById('cliCorreoPostal').checked : (this.clis[idx].correoPostal || false);
                 const servicePaused = document.getElementById('cliServicePaused') ? document.getElementById('cliServicePaused').checked : (this.clis[idx].servicePaused || false);
                 const pausedSince = document.getElementById('cliPausedSince') ? (document.getElementById('cliPausedSince').value || '') : (this.clis[idx].pausedSince || '');
 
@@ -14698,6 +14899,7 @@ if(s === 'secEmpresa') {
                         c.cobraImpuestos = cobraImpuestos;
                         c.excludeInvoicing = excludeInvoicing;
                         c.abrirManual = abrirManual;
+                        c.correoPostal = correoPostal;
                         c.servicePaused = servicePaused;
                         c.pausedSince = pausedSince;
                         if (stripeCustomerId) c.stripeCustomerId = stripeCustomerId;
@@ -14788,7 +14990,7 @@ if(s === 'secEmpresa') {
                         id: this.clis[idx].id,
                         name, propId, price, tel, email, address, city, zip,
                         type, serviceType, billingPeriod, invoicingType,
-                        excludeInvoicing, abrirManual,
+                        excludeInvoicing, abrirManual, correoPostal,
                         taxRate, cobraImpuestos,
                         servicePaused, pausedSince
                     };
@@ -14900,6 +15102,7 @@ if(s === 'secEmpresa') {
             const cobraImpuestos = document.getElementById('cliApplyTax') ? document.getElementById('cliApplyTax').checked : true;
             const excludeInvoicingNew = document.getElementById('cliExcludeInvoicing') ? document.getElementById('cliExcludeInvoicing').checked : false;
             const abrirManualNew = document.getElementById('cliAbrirManual') ? document.getElementById('cliAbrirManual').checked : false;
+            const correoPostalNew = document.getElementById('cliCorreoPostal') ? document.getElementById('cliCorreoPostal').checked : false;
             const servicePausedNew = document.getElementById('cliServicePaused') ? document.getElementById('cliServicePaused').checked : false;
             const pausedSinceNew = document.getElementById('cliPausedSince') ? (document.getElementById('cliPausedSince').value || '') : '';
             const newCli = {
@@ -14922,6 +15125,7 @@ if(s === 'secEmpresa') {
                 cobraImpuestos: cobraImpuestos,
                 excludeInvoicing: excludeInvoicingNew,
                 abrirManual: abrirManualNew,
+                correoPostal: correoPostalNew,
                 servicePaused: servicePausedNew,
                 pausedSince: pausedSinceNew,
             };
@@ -14978,6 +15182,9 @@ if(s === 'secEmpresa') {
             }
             if (document.getElementById('cliAbrirManual')) {
                 document.getElementById('cliAbrirManual').checked = cli.abrirManual || false;
+            }
+            if (document.getElementById('cliCorreoPostal')) {
+                document.getElementById('cliCorreoPostal').checked = cli.correoPostal || false;
             }
             this._pintarCobroCompartidoUI(cli);
             if (document.getElementById('cliServicePaused')) {
@@ -18369,6 +18576,11 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
         const numActual = parseInt(invoiceNumber);
         const cli = (this.clis || []).find(c => String(c.id) === String(client.id))
                  || (this.clis || []).find(c => c.name === client.name);
+        // 0) 2026-12-24: el cliente recibe su factura por CORREO POSTAL
+        if (cli && cli.correoPostal) {
+            html += `<div style="background:#fff4e5;border:1px solid #e67e22;border-radius:8px;padding:9px 14px;margin:10px 20px 0;font-size:0.88rem;color:#a04000;">
+                📮 <b>${cli.name}</b> recibe su factura por <b>correo postal</b>: imprímela con 🖨️ Imprimir para mandarla.</div>`;
+        }
         // 1) Crédito a favor (de un sobrepago anterior)
         const credito = parseFloat(cli && cli.creditBalance || 0);
         if (credito > 0.009) {
@@ -18738,11 +18950,13 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
         // ni imprimir ni quitar la tarjeta de Pendientes.
         if (!this._registerInvoiceFromPDF('enviada')) return;
         this._marcarCanalEnvio(this._invDelPDFActual(), 'impresa'); // 2026-10-03
+        const _invImp = this._invDelPDFActual(); // 2026-12-24: para preguntar si va por correo postal
         this.save();
         this.markPendingAsGenerated();
         const printWindow = window.open(pdfUrl);
         if (printWindow) printWindow.onload = function() { printWindow.print(); };
         this._regresarAlOrigen(); // 2026-11-05
+        if (_invImp && !_invImp.deliveredAt && this._cliCorreoPostal(_invImp)) { _invImp.mailPending = { at: new Date().toLocaleDateString('en-CA') }; this.save(); }
     }
 
     // Calcula el siguiente número de factura cruzando el contador local (localStorage,
@@ -26958,6 +27172,262 @@ document.addEventListener('click', function(e) {
   new MutationObserver(revisar).observe(btn, { attributes: true, attributeFilter: ['style'] });
   revisar();
 })();
+</script>
+<script>
+// 2026-12-24 (Ranu): MANUAL DE AYUDA del Scheduler para Claudia — contenido.
+// Cada tema: { id, t (título), h (HTML del contenido) }. Se edita aquí sin tocar el resto.
+window.SCHED_AYUDA = [
+{ id:'inicio', t:'1. Primeros pasos', h:`
+<p>El Scheduler es donde se manejan <b>servicios, clientes, facturas y pagos</b> de Brazos Cleaning.</p>
+<h4>Entrar</h4>
+<ol><li>Abre el Scheduler desde su acceso directo (dirección <code>wacolandscapes-boop.github.io/brazos-cleaning/BrazosScheduler_V4.html</code>).</li>
+<li>Elige tu nombre y escribe tu <b>PIN</b> (el mismo de la Nómina).</li>
+<li>Arriba a la derecha sale tu nombre y el botón <b>🔌 Salir</b>.</li></ol>
+<h4>El botón de Sync (☁️)</h4>
+<ul><li><b>Verde "Sync HH:MM"</b> = todo guardado en la nube. ✅</li>
+<li><b>Rojo / "Sin subir"</b> = hay cambios que no se han guardado en la nube. Tócalo para reconectar.</li></ul>
+<div class="ayu-ojo">⚠️ Antes de cerrar la app, espera a que el Sync esté en <b>verde</b>.</div>
+<h4>Solo lectura (candado)</h4>
+<p>Solo <b>una computadora o celular a la vez</b> puede editar. Si alguien más tiene el Scheduler abierto, verás un aviso de <b>🔒 Solo lectura</b> con su nombre. Puedes ver todo, pero no cambiar nada hasta que la otra persona cierre (o se pause sola tras 10 minutos sin uso).</p>
+<h4>Recargar</h4>
+<p>El botón redondo <b>🔄</b> (abajo a la derecha) recarga la app. Úsalo si algo se ve raro o si te avisan que hay una versión nueva. Abajo a la derecha también sale la versión (ej. <code>v 2026-12-24.3</code>).</p>
+`},
+{ id:'calendario', t:'2. Calendario', h:`
+<h4>Vistas</h4>
+<p><b>DÍA · SEMANA · MES</b>, las flechas ◀ ▶ y <b>Hoy</b> para moverte. Con <b>− / +</b> cambias el tamaño (zoom).</p>
+<h4>Filtros (arriba a la derecha)</h4>
+<ul><li><b>Grupos</b>, <b>Empleado</b> y <b>Recurrencia</b>: muestran solo esos servicios.</li>
+<li><b>🔍 Buscar cliente</b>: escribe parte del nombre y elige de la lista. La <b>✕</b> quita el filtro.</li></ul>
+<h4>Qué significa cada marca en un servicio</h4>
+<ul><li><b>✔ blanca</b> (clientes mensuales): su factura ya se envió.</li>
+<li><b>✖ roja</b> (clientes mensuales): todavía no tiene factura, o la factura no se ha enviado.</li>
+<li><b>➕$</b>: el servicio tiene un cargo extra.</li>
+<li><b>▶ 9:00 ✓ 12:30</b>: hora de llegada y salida que registraron las empleadas en el Calendar.</li>
+<li><b>📝</b>: nota del servicio.</li>
+<li>Tachado con <b>❌</b>: servicio cancelado.</li></ul>
+<p>En la vista Semana, la fila <b>👥</b> muestra qué empleados trabajan en cada grupo ese día.</p>
+`},
+{ id:'servicios', t:'3. Servicios', h:`
+<h4>Crear un servicio</h4>
+<ol><li>Toca un espacio vacío del día y grupo.</li>
+<li>Elige el <b>cliente</b> y el <b>grupo</b>, revisa la fecha.</li>
+<li>Si se repite (semanal, quincenal…), en <b>Repetición automática</b> elige <b>Crear serie completa</b> y hasta qué fecha.</li>
+<li><b>Guardar</b>.</li></ol>
+<h4>Mover un servicio</h4>
+<p>Arrástralo a otro día o grupo, o ábrelo y cambia la fecha/grupo.</p>
+<h4>Cancelar un servicio</h4>
+<p>Ábrelo y marca <b>❌ Marcar como CANCELADO</b> → Guardar. Un servicio cancelado <b>no se factura</b>.</p>
+<h4>➕ Cargos extra (chimenea, lavandería, productos…)</h4>
+<ol><li>Abre el servicio → <b>➕ Agregar cargo</b>.</li>
+<li>Elige de la lista (o <b>✏️ Otro…</b> y escribe la descripción en <b>inglés</b>; así sale en la factura).</li>
+<li>Pon el monto. Si es <b>Trabajo</b>, elige quién lo hizo (el grupo o una persona).</li>
+<li>Guardar. En la factura sale como una línea aparte.</li></ol>
+<div class="ayu-ojo">⚠️ Si el servicio <b>ya está en una factura</b>, el cargo extra NO se agrega solo: la app te avisa. Ábrela con ✏️ Editar y agrega la línea.</div>
+<p>La lista de cargos se edita en <b>Base de Datos → ➕ Cargos Extra</b>.</p>
+`},
+{ id:'clientes', t:'4. Clientes (Base de Datos)', h:`
+<p><b>📂 Base de Datos → 🏠 Clientes</b>. Ahí está la <b>ficha</b> de cada cliente.</p>
+<h4>Lo más importante de la ficha</h4>
+<ul><li><b>Recurrencia</b>: cada cuánto se limpia (semanal, quincenal, mensual…).</li>
+<li><b>Precio</b> y <b>tipo de facturación</b>: por servicio, por mes, o <b>cuota fija mensual</b> (un monto al mes sin importar cuántas visitas).</li>
+<li><b>Frecuencia de facturación</b>: cuándo sale su tarjeta en Pendientes.</li>
+<li><b>Impuestos</b> (8.25%) si se le cobran.</li>
+<li><b>Email</b> para mandarle la factura.</li>
+<li><b>No facturar</b>: clientes que no se cobran (ej. cortesía).</li>
+<li><b>⏸️ Servicio suspendido</b>: deja de salir en el calendario desde la fecha que pongas.</li></ul>
+<h4>📇 Fichas de facturación</h4>
+<p><b>Facturación → 📇 Fichas de facturación</b>: una tabla para revisar y cambiar precio, frecuencia, diseño e impuestos de todos los clientes sin abrir una por una. El filtro <b>⚠️ diferencias</b> muestra fichas del mismo cliente que no coinciden.</p>
+<div class="ayu-ojo">⚠️ Cambiar el precio de un cliente afecta los servicios <b>nuevos</b>. Las facturas ya hechas no cambian.</div>
+`},
+{ id:'grupos', t:'5. Grupos y Rotación', h:`
+<h4>🔄 Rotación</h4>
+<ol><li>Toca <b>🔄 Rotación</b> (abajo, en la barra de grupos).</li>
+<li>Elige la <b>fecha</b> y arrastra a cada empleado a su grupo de ese día.</li>
+<li><b>➕ Turno doble</b>: para poner a alguien en dos grupos el mismo día.</li>
+<li><b>💾 Guardar rotación</b>.</li></ol>
+<p>Las empleadas ven en su celular (BrazosCalendar) el grupo y los servicios que les tocan según la rotación.</p>
+<h4>📋 Semana</h4>
+<p>Muestra una tabla con el grupo de cada empleado cada día de la semana. Se puede imprimir.</p>
+`},
+{ id:'facturar', t:'6. Facturar', h:`
+<h4>Lo normal: desde Pendientes</h4>
+<ol><li><b>💼 Facturación → Pendientes</b> (el número rojo dice cuántas hay).</li>
+<li>Cada tarjeta es una factura por hacer. Revisa cliente, periodo y total.</li>
+<li>Toca <b>💼 Facturar</b>. Se abre la factura con todo cargado.</li>
+<li>Toca <b>👁️ Vista Previa</b> y revisa el PDF: fechas, líneas, total, impuestos.</li>
+<li>Elige qué hacer:
+<ul><li><b>📧 Enviar por Gmail</b>: la manda al email del cliente (puedes agregar una nota).</li>
+<li><b>✅ Guardar como Enviada</b>: si la mandaste por otro lado.</li>
+<li><b>🖨️ Imprimir</b>: para entregarla en papel.</li></ul></li></ol>
+<p>Una tarjeta morada <b>📤 Enviar</b> = la factura ya se hizo pero <b>no se ha enviado</b>.</p>
+<p>La <b>❌</b> de una tarjeta la descarta (úsala solo si de verdad no se va a cobrar).</p>
+<h4>Hacer una factura a mano (Generar)</h4>
+<ol><li><b>Facturación → 📄 Crear Factura</b> → pestaña <b>Generar</b>.</li>
+<li>Escribe el cliente en el buscador y elígelo; pon <b>Desde / Hasta</b>.</li>
+<li><b>👁️ Vista Previa</b> y luego enviar/guardar como arriba.</li></ol>
+<p>Los servicios que <b>ya están en otra factura</b> se omiten solos (la app te avisa).</p>
+<h4>Cambiar montos o líneas antes de mandarla</h4>
+<ul><li><b>✏️ Editar como Manual</b>: pasa la factura a la pestaña Manual con una línea por servicio, para cambiar precios, descripciones o agregar líneas.</li>
+<li>En <b>Manual</b> también puedes hacer una factura desde cero (cosas que no están en el calendario).</li></ul>
+<div class="ayu-ojo">⚠️ Las descripciones de la factura van en <b>inglés</b> (los clientes hablan inglés).</div>
+<h4>Clientes de cuota fija mensual</h4>
+<p>El monto del mes se reparte entre las visitas; el total es la cuota (más cargos extra si hay).</p>
+`},
+{ id:'pagos', t:'7. Pagos', h:`
+<h4>Registrar un pago (cheque, ACH, efectivo, Zelle…)</h4>
+<ol><li><b>Facturación → 📑 Enviadas</b>, busca la factura.</li>
+<li>Toca <b>💰 Pago</b>.</li>
+<li>Pon <b>monto</b>, <b>fecha</b>, <b>método</b> y la <b>referencia</b> (número de cheque o de transacción).</li>
+<li><b>💾 Guardar</b>. La factura pasa a <b>Pagada</b> (o <b>Pago parcial</b> si falta).</li></ol>
+<h4>Pagos por Stripe (tarjeta o ACH desde el link de la factura)</h4>
+<p>Se registran <b>solos</b>. No los captures a mano. Un ACH puede salir como <b>🏦 en tránsito</b> unos días; si el banco lo rechaza sale <b>🔴 rechazado</b>.</p>
+<h4>Un cheque que paga varias facturas</h4>
+<p>En el cobro de una de ellas, marca las otras facturas del mismo cliente que cubre ese cheque.</p>
+<h4>Pagaron de más → crédito a favor</h4>
+<ol><li>Registra el <b>pago completo</b> en la factura.</li>
+<li>La app avisa que es de más → <b>Aceptar</b>.</li>
+<li>Pregunta si guardas el excedente como <b>crédito a favor</b> → <b>Aceptar</b>.</li></ol>
+<div class="ayu-ojo">⚠️ En la segunda pregunta <b>no le des Cancelar</b>: se quedaría todo como sobrepago y no se guarda el crédito.</div>
+<p>Para usar el crédito: en la siguiente factura de ese cliente, abre <b>💰 Pago</b> → <b>Aplicar a esta factura</b>. El PDF sale con el total normal: dile al cliente en el correo cuánto se aplicó y cuánto le queda.</p>
+<h4>Recibos</h4>
+<p><b>🧾 Recibo</b> (pagada) o <b>Comprobante Parcial</b> para mandarle al cliente la constancia del pago.</p>
+`},
+{ id:'corregir', t:'8. Corregir una factura', h:`
+<ul><li><b>✏️ Editar</b> (en Enviadas): abre la factura para corregirla. Al terminar usa <b>💾 Guardar Cambios</b>: corrige sin cambiar su estado ni marcarla como enviada otra vez.</li>
+<li>Si un servicio se canceló después de facturar, al abrirla con ✏️ Editar ya sale sin ese servicio → <b>💾 Guardar Cambios</b>. Si ya tenía su pago, la app la pasa sola a <b>Pagada</b>.</li></ul>
+<h4>Cancelar una factura</h4>
+<p><b>🗑️ Cancelar</b>. Las facturas <b>nunca se borran</b>: se cancelan, para no perder la numeración. Las canceladas no suman en los totales.</p>
+<div class="ayu-ojo">⚠️ No uses "Guardar como Enviada" ni "Enviar por Gmail" solo para corregir: eso anota un envío nuevo.</div>
+`},
+{ id:'cobranza', t:'9. Cobranza', h:`
+<ul><li><b>💰 Cobranza</b> (en Enviadas): las facturas sin pagar y atrasadas, por cliente.</li>
+<li><b>📄 Estado de Cuenta</b>: un resumen por cliente de lo que debe, para mandárselo.</li>
+<li>Las facturas vencidas salen con el sello <b>PAST DUE</b> en el PDF.</li>
+<li>Para mandar un recordatorio, abre la factura y reenvíala con una <b>nota</b> en el correo.</li></ul>
+<p>Si un cliente manda un pago y no sabes de qué factura es, revisa en Enviadas sus facturas y montos (y si hace falta, pregúntale al cliente).</p>
+`},
+{ id:'mensajes', t:'10. Mensajes a clientes', h:`
+<p><b>Facturación → ✉️ Mensaje a clientes</b>: para mandar un mismo aviso a varios clientes (días festivos, cambios de horario…).</p>
+<ol><li>Escribe el asunto y el mensaje (en <b>inglés</b>, en plural: "we", "our team").</li>
+<li>Filtra o marca a quién se le manda. Solo se envía a los que se ven en la lista.</li>
+<li>Usa <b>👁️ Vista previa</b> antes de enviar.</li></ol>
+`},
+{ id:'gastos', t:'11. Gastos', h:`
+<h4>En el Scheduler (solo ver)</h4>
+<p><b>📊 Contabilidad → 💰 Gastos</b>: muestra los gastos que se registraron en la app de Gastos. Aquí <b>no</b> se registran.</p>
+<p>Si en esa computadora pide una clave, usa <b>🔑 Clave</b> (pídesela a Ranu). Se guarda solo en esa computadora.</p>
+<h4>En la app de Gastos (registrar)</h4>
+<ol><li>Abre la app de Gastos (botón <b>Abrir app de Gastos ↗</b>) y entra con tu nombre y PIN.</li>
+<li>Pon fecha, monto, categoría y descripción. Agrega la <b>foto del recibo</b>.</li>
+<li>Si se pagó con tarjeta, pon los <b>últimos 4 dígitos</b>: si es tarjeta de un empleado, la app la marca para <b>reembolso</b>.</li>
+<li>Si se pagó en efectivo, elige <b>quién pagó</b>.</li>
+<li>Guardar.</li></ol>
+`},
+{ id:'nohacer', t:'12. Qué NO hacer', h:`
+<ul><li>❌ No editar desde dos computadoras/celulares a la vez.</li>
+<li>❌ No cerrar la app sin ver el Sync en <b>verde</b>.</li>
+<li>❌ No borrar facturas: se <b>cancelan</b>.</li>
+<li>❌ No registrar a mano pagos de Stripe (se registran solos).</li>
+<li>❌ No abrir copias viejas del Scheduler (archivos descargados o accesos directos viejos). Si sale <b>⛔ Versión vieja</b>, ciérrala y abre la correcta.</li>
+<li>❌ No descartar una tarjeta de Pendientes si no estás segura de que no se cobra.</li></ul>
+`},
+{ id:'problemas', t:'13. Problemas comunes', h:`
+<dl>
+<dt>Sale "⛔ Versión vieja"</dt><dd>Estás en una copia vieja. Toca 🔄 o cierra y abre desde el acceso directo correcto.</dd>
+<dt>Sale "Drive desconectado" / Sync en rojo</dt><dd>Toca el aviso o el botón ☁️ para reconectar. Si no se arregla, recarga con 🔄.</dd>
+<dt>Sale "Solo lectura"</dt><dd>Alguien más tiene el Scheduler abierto. Espera a que cierre.</dd>
+<dt>Una factura no aparece en Pendientes</dt><dd>Revisa en Enviadas si ya existe; revisa la ficha del cliente (frecuencia de facturación, "No facturar", suspendido).</dd>
+<dt>Un servicio mensual tiene ✖ roja pero sí se cobró</dt><dd>La factura no quedó ligada a ese servicio (factura vieja o hecha a mano con otra fecha). Avísale a Ranu.</dd>
+<dt>Algo no cuadra</dt><dd>No borres nada. Toma captura de pantalla y pregúntale a Ranu.</dd>
+</dl>
+`}
+];
+
+// 2026-12-24 (Ranu): visor del MANUAL DE AYUDA (botón ❓ Ayuda). Independiente de la app:
+// no lee ni cambia datos. abrirAyudaSched('pagos') abre directo en un tema.
+(function () {
+  const css = `
+  #ayuModal{position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:20000;display:flex;align-items:center;justify-content:center;padding:16px;}
+  #ayuModal .ayu-box{background:#fff;border-radius:12px;width:min(1000px,100%);height:min(88vh,900px);display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.35);overflow:hidden;font-family:inherit;}
+  #ayuModal .ayu-top{display:flex;align-items:center;gap:10px;padding:12px 16px;background:#0D2B8E;color:#fff;flex-wrap:wrap;}
+  #ayuModal .ayu-top h3{margin:0;font-size:1.1rem;flex:1;min-width:160px;}
+  #ayuModal .ayu-top input{padding:7px 10px;border-radius:8px;border:none;min-width:200px;font-size:.9rem;}
+  #ayuModal .ayu-top button{background:rgba(255,255,255,.15);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:8px;padding:6px 12px;cursor:pointer;font-weight:600;}
+  #ayuModal .ayu-body{flex:1;display:flex;min-height:0;}
+  #ayuModal .ayu-idx{width:240px;flex-shrink:0;border-right:1px solid #e5e7eb;overflow-y:auto;background:#f8fafc;padding:8px 0;}
+  #ayuModal .ayu-idx a{display:block;padding:8px 14px;color:#1f2937;text-decoration:none;font-size:.9rem;border-left:3px solid transparent;cursor:pointer;}
+  #ayuModal .ayu-idx a:hover{background:#eef2ff;}
+  #ayuModal .ayu-idx a.on{background:#e0e7ff;border-left-color:#1A4FCC;font-weight:700;color:#0D2B8E;}
+  #ayuModal .ayu-txt{flex:1;overflow-y:auto;padding:18px 24px;color:#1f2937;line-height:1.55;font-size:.95rem;}
+  #ayuModal .ayu-txt h2{margin:0 0 10px;color:#0D2B8E;font-size:1.25rem;}
+  #ayuModal .ayu-txt h4{margin:16px 0 6px;color:#1A4FCC;font-size:1rem;}
+  #ayuModal .ayu-txt ol,#ayuModal .ayu-txt ul{margin:4px 0 8px 22px;padding:0;}
+  #ayuModal .ayu-txt li{margin:3px 0;}
+  #ayuModal .ayu-txt code{background:#f1f5f9;padding:1px 5px;border-radius:4px;font-size:.85em;word-break:break-all;}
+  #ayuModal .ayu-txt dt{font-weight:700;margin-top:10px;}
+  #ayuModal .ayu-txt dd{margin:2px 0 6px 16px;}
+  #ayuModal .ayu-ojo{background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:8px 12px;margin:10px 0;color:#7c2d12;}
+  #ayuModal mark{background:#fef08a;padding:0 2px;border-radius:2px;}
+  @media (max-width:700px){#ayuModal .ayu-body{flex-direction:column;}#ayuModal .ayu-idx{width:auto;max-height:30vh;border-right:none;border-bottom:1px solid #e5e7eb;}}`;
+  function estilo() { if (document.getElementById('ayuCss')) return; const s = document.createElement('style'); s.id = 'ayuCss'; s.textContent = css; document.head.appendChild(s); }
+  const norm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const texto = h => { const d = document.createElement('div'); d.innerHTML = h; return d.textContent || ''; };
+  let actual = null;
+  function pintar(filtro) {
+    const temas = window.SCHED_AYUDA || [];
+    const f = norm(filtro).trim();
+    const vis = f ? temas.filter(x => norm(x.t + ' ' + texto(x.h)).includes(f)) : temas;
+    const idx = document.querySelector('#ayuModal .ayu-idx');
+    idx.innerHTML = vis.length ? vis.map(x => `<a data-id="${x.id}" class="${x.id === actual ? 'on' : ''}">${x.t}</a>`).join('') : '<div style="padding:12px;color:#888;font-size:.85rem;">Sin resultados</div>';
+    idx.querySelectorAll('a').forEach(a => a.onclick = () => { actual = a.dataset.id; pintar(document.getElementById('ayuBuscar').value); });
+    if (!vis.some(x => x.id === actual)) actual = vis[0] ? vis[0].id : null;
+    const t = temas.find(x => x.id === actual);
+    let h = t ? `<h2>${t.t}</h2>${t.h}` : '';
+    if (t && f) { // resaltar la búsqueda (solo en el texto, no en etiquetas)
+      const cls = { a:'[aáà]', e:'[eéè]', i:'[iíì]', o:'[oóò]', u:'[uúüù]', n:'[nñ]' };
+      const pat = norm(filtro.trim()).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[aeioun]/g, c => cls[c]);
+      const re = new RegExp('(' + pat + ')', 'gi');
+      h = h.replace(/>([^<]+)</g, (m, txt) => '>' + txt.replace(re, '<mark>$1</mark>') + '<');
+    }
+    document.querySelector('#ayuModal .ayu-txt').innerHTML = h;
+    document.querySelector('#ayuModal .ayu-txt').scrollTop = 0;
+    idx.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.dataset.id === actual));
+  }
+  function imprimir() {
+    const temas = window.SCHED_AYUDA || [];
+    const w = window.open('', '', 'width=900,height=800');
+    if (!w) { alert('El navegador bloqueó la ventana de impresión.'); return; }
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Manual del Scheduler — Brazos Cleaning</title><style>
+      body{font-family:Arial,sans-serif;color:#1f2937;line-height:1.5;margin:30px;font-size:11pt}
+      h1{color:#0D2B8E;margin:0 0 4px} h2{color:#0D2B8E;border-bottom:2px solid #c7d2fe;padding-bottom:4px;margin-top:26px;page-break-after:avoid}
+      h4{color:#1A4FCC;margin:12px 0 4px} code{background:#f1f5f9;padding:1px 4px} .ayu-ojo{background:#fff7ed;border:1px solid #fdba74;border-radius:6px;padding:6px 10px;margin:8px 0}
+      dt{font-weight:bold;margin-top:8px} section{page-break-inside:avoid} @media print{.np{display:none}}
+      </style></head><body><div class="np" style="text-align:right"><button onclick="window.print()" style="padding:8px 16px">🖨️ Imprimir</button></div>
+      <h1>Manual del Scheduler</h1><div style="color:#64748b">Brazos Cleaning · versión ${typeof SCHED_BUILD !== 'undefined' ? SCHED_BUILD : ''}</div>
+      ${temas.map(x => `<section><h2>${x.t}</h2>${x.h}</section>`).join('')}</body></html>`);
+    w.document.close(); try { w.focus(); } catch (e) {}
+  }
+  window.abrirAyudaSched = function (tema) {
+    estilo();
+    let m = document.getElementById('ayuModal');
+    if (!m) {
+      m = document.createElement('div'); m.id = 'ayuModal';
+      m.innerHTML = `<div class="ayu-box"><div class="ayu-top"><h3>❓ Ayuda — Manual del Scheduler</h3>
+        <input id="ayuBuscar" type="search" placeholder="🔍 Buscar en el manual…" autocomplete="off">
+        <button id="ayuPrint" title="Imprimir todo el manual">🖨️ Imprimir</button><button id="ayuCerrar" title="Cerrar">✕</button></div>
+        <div class="ayu-body"><nav class="ayu-idx"></nav><div class="ayu-txt"></div></div></div>`;
+      document.body.appendChild(m);
+      m.addEventListener('click', e => { if (e.target === m) m.remove(); });
+      m.querySelector('#ayuCerrar').onclick = () => m.remove();
+      m.querySelector('#ayuPrint').onclick = imprimir;
+      m.querySelector('#ayuBuscar').oninput = e => pintar(e.target.value);
+      document.addEventListener('keydown', function esc(e) { if (e.key === 'Escape' && document.getElementById('ayuModal')) { document.getElementById('ayuModal').remove(); } });
+    }
+    actual = tema || actual || ((window.SCHED_AYUDA || [])[0] || {}).id;
+    pintar('');
+  };
+})();
+
 </script>
 </body>
 </html>
