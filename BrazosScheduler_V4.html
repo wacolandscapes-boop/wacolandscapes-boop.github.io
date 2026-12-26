@@ -2034,7 +2034,7 @@ function getTextColor(bgColor) {
 // 2026-10-14: número de versión del Scheduler. SUBIRLO en cada versión nueva.
 // Si Drive fue escrito por una versión MÁS NUEVA que esta, esta copia es vieja:
 // queda en solo lectura (no sube nada) y muestra un aviso rojo.
-const SCHED_BUILD = '2026-12-26.2';
+const SCHED_BUILD = '2026-12-26.5';
 
 // 2026-10-14: recargar la app desde un botón (en iPhone es latoso cerrarla y abrirla).
 // Agrega ?r=<hora> para que el teléfono baje la versión más reciente y no use la guardada.
@@ -2852,7 +2852,9 @@ class Scheduler {
             const cell = document.createElement('div');
             cell.style.cssText = `padding:4px 5px;border-right:1px solid #e0e0e0;font-size:0.68rem;line-height:1.35;${dStr === todayStr ? 'background:#fff3cd;' : ''}`;
             let html = '';
-            Object.keys(this.grupos || {}).forEach(g => {
+            // 2026-12-26 (Ranu): si ese día no hay NINGÚN servicio (no cancelado), en blanco
+            const hayServ = (this.servs || []).some(s => s.date === dStr && !s.cancelled);
+            if (hayServ) Object.keys(this.grupos || {}).forEach(g => {
                 const nombres = this._rosterParaFecha(g, dStr)
                     .map(id => (this.emps || []).find(e => String(e.id) === String(id)))
                     .filter(Boolean).map(e => String(e.name || '').split(' ')[0]);
@@ -5073,8 +5075,10 @@ div.onclick = (e) => { e.stopPropagation(); this.openModal(s); };
             if (!recurrentes.includes(tipo)) return;
             const mios = (this.servs || []).filter(s => String(s.cliId) === String(cli.id) && !s.cancelled && s.date);
             if (!mios.length) return;
-            const series = {};
-            mios.forEach(s => { const k = s.serieId || ('sinSerie_' + (s.grupo || s.empId || '')); (series[k] = series[k] || []).push(s); });
+            // 2026-12-26: UNA fila por cliente. Antes se agrupaba por serieId, pero cada servicio
+            // movido de fecha/grupo recibe un serieId nuevo ('serie_moved_…') y salían muchas
+            // "series" del mismo cliente (254 Lawns: 6 filas → 6 servicios por semana).
+            const series = { ['cli_' + cli.id]: mios };
             Object.keys(series).forEach(k => {
                 const arr = series[k].slice().sort((a, b) => a.date.localeCompare(b.date));
                 // Si la serie ya llega a parte del año, se sigue desde su último servicio y solo
@@ -5126,10 +5130,18 @@ div.onclick = (e) => { e.stopPropagation(); this.openModal(s); };
                     }
                 } else patron = DS[dLast.getDay()] + ' · ' + ({ semanal: 'cada semana', quincenal: 'cada 2 semanas', cada3semanas: 'cada 3 semanas' }[tipo] || tipo);
                 fila.patron = patron;
-                const base = { id: 0, cliId: cli.id, empId: last.empId || '', grupo: last.grupo || last.empId || '', date: baseDate,
-                    timeStart: last.timeStart || '', timeEnd: last.timeEnd || '', name: last.name || cli.serviceType || 'Cleaning Service',
-                    priority: last.priority || '', customColor: last.customColor || null, airbnbNote: '', cancelled: false,
-                    serieId: last.serieId || ('serie_' + Date.now() + '_' + String(cli.id).slice(-4)), price: this.pricePerService(cli) };
+                // serieId más usado en sus últimos servicios (para que "este y futuros" los tome juntos)
+                const cntSer = {}; antes.slice(-8).forEach(s => { if (s.serieId) cntSer[s.serieId] = (cntSer[s.serieId] || 0) + 1; });
+                const serieUsual = Object.keys(cntSer).sort((a, b) => cntSer[b] - cntSer[a] || (b === last.serieId) - (a === last.serieId))[0] || last.serieId;
+                // grupo HABITUAL (el más repetido en sus últimos 8); de ahí salen grupo y horario
+                const cntGr = {}; antes.slice(-8).forEach(s => { const g = s.grupo || s.empId || ''; cntGr[g] = (cntGr[g] || 0) + 1; });
+                const grUsual = Object.keys(cntGr).sort((a, b) => cntGr[b] - cntGr[a])[0];
+                const ref = antes.slice().reverse().find(s => (s.grupo || s.empId || '') === grUsual) || last;
+                fila.grupo = ref.grupo || ref.empId || '';
+                const base = { id: 0, cliId: cli.id, empId: ref.empId || '', grupo: ref.grupo || ref.empId || '', date: baseDate,
+                    timeStart: ref.timeStart || '', timeEnd: ref.timeEnd || '', name: ref.name || cli.serviceType || 'Cleaning Service',
+                    priority: ref.priority || '', customColor: ref.customColor || null, airbnbNote: '', cancelled: false,
+                    serieId: serieUsual || ('serie_' + Date.now() + '_' + String(cli.id).slice(-4)), price: this.pricePerService(cli) };
                 const guard = this.servs, guardP = this.pattern2x;
                 try { this.servs = []; this.genSerie(base, tipo, fin, days2x, monthlyType); fila.nuevos = this.servs.filter(s => s.date >= ini && s.date <= fin && s.date > last.date); }
                 finally { this.servs = guard; this.pattern2x = guardP; }
@@ -5150,17 +5162,18 @@ div.onclick = (e) => { e.stopPropagation(); this.openModal(s); };
         const DS = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
         const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         const nFest = filas.filter(f => f.marcar).reduce((s, f) => s + f.festivos.length, 0);
+        const fest = this._paFestivos(Y);
         const rows = filas.map((f, i) => `<tr style="border-bottom:1px solid #eee;${f.marcar ? '' : 'color:#999;'}">
             <td><input type="checkbox" class="pa-chk" data-i="${i}" ${f.marcar ? 'checked' : ''} ${f.bloq ? 'disabled' : ''} onchange="app._paTotales()"></td>
             <td><b>${esc(f.cli.name)}</b>${f.cli.propId ? '<br><span style="font-size:0.72rem;color:#888;">' + esc(f.cli.propId) + '</span>' : ''}</td>
             <td>${esc(f.tipo)}</td>
-            <td>${esc(f.last.grupo || f.last.empId || '—')}</td>
+            <td>${esc(f.grupo || '—')}</td>
             <td>${fmt(f.last.date)} <span style="color:#888;">${DS[new Date(f.last.date + 'T12:00:00').getDay()]}</span></td>
             <td>${esc(f.patron)}</td>
             <td>${f.nuevos.length ? fmt(f.nuevos[0].date) : '—'}</td>
-            <td style="text-align:center;font-weight:700;">${f.nuevos.length}</td>
+            <td style="text-align:center;font-weight:700;white-space:nowrap;">${f.nuevos.length ? `<a href="#" onclick="event.preventDefault();const r=document.getElementById('paDet${i}');const v=r.style.display==='none';r.style.display=v?'':'none';this.querySelector('span').textContent=v?'▾':'▸';" style="color:#2c3e50;text-decoration:none;" title="Ver / ocultar las fechas">${f.nuevos.length} <span>${['quincenal', 'mensual'].includes(f.tipo) ? '▾' : '▸'}</span></a>` : '0'}</td>
             <td style="font-size:0.75rem;">${f.festivos.length ? '<span style="color:#d35400;font-weight:700;">⚠️ ' + f.festivos.map(x => fmt(x.date).slice(0, 5) + ' ' + x.nombre).join(', ') + '</span>' : ''}${f.nota ? (f.festivos.length ? '<br>' : '') + '<span style="color:#7f8c8d;">' + esc(f.nota) + '</span>' : ''}</td>
-        </tr>`).join('');
+        </tr>${f.nuevos.length ? `<tr id="paDet${i}" style="${['quincenal', 'mensual'].includes(f.tipo) ? '' : 'display:none;'}background:#fafbfc;border-bottom:1px solid #eee;${f.marcar ? '' : 'color:#999;'}"><td></td><td colspan="8" style="padding:4px 6px 8px;font-size:0.76rem;line-height:1.7;">${f.nuevos.map(s => { const fe = fest[s.date]; return `<span style="display:inline-block;margin-right:10px;white-space:nowrap;${fe ? 'color:#d35400;font-weight:700;' : ''}" ${fe ? `title="${fe}"` : ''}>${fmt(s.date).slice(0, 5)} ${DS[new Date(s.date + 'T12:00:00').getDay()]}${fe ? ' ⚠️' : ''}</span>`; }).join('')}</td></tr>` : ''}`).join('');
         document.getElementById('programarAnioOverlay')?.remove();
         const ov = document.createElement('div');
         ov.id = 'programarAnioOverlay';
@@ -5200,8 +5213,7 @@ div.onclick = (e) => { e.stopPropagation(); this.openModal(s); };
         // re-verificar contra lo actual (por si otra PC ya agregó servicios de ese año)
         let creados = 0, saltadas = 0;
         sel.forEach(f => {
-            const ya = this.servs.some(s => String(s.cliId) === String(f.cli.id) && !s.cancelled && s.date > f.last.date && s.date <= `${Y}-12-31` &&
-                (s.serieId || ('sinSerie_' + (s.grupo || s.empId || ''))) === f.key);
+            const ya = this.servs.some(s => String(s.cliId) === String(f.cli.id) && !s.cancelled && s.date > f.last.date && s.date <= `${Y}-12-31`);
             if (ya) { saltadas++; return; } // otra PC ya la extendió
             f.nuevos.forEach(s => { this.servs.push(s); creados++; });
         });
