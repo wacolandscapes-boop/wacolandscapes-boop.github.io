@@ -2036,7 +2036,7 @@ function getTextColor(bgColor) {
 // 2026-10-14: número de versión del Scheduler. SUBIRLO en cada versión nueva.
 // Si Drive fue escrito por una versión MÁS NUEVA que esta, esta copia es vieja:
 // queda en solo lectura (no sube nada) y muestra un aviso rojo.
-const SCHED_BUILD = '2026-12-30.1';
+const SCHED_BUILD = '2026-12-30.2';
 
 // 2026-10-14: recargar la app desde un botón (en iPhone es latoso cerrarla y abrirla).
 // Agrega ?r=<hora> para que el teléfono baje la versión más reciente y no use la guardada.
@@ -17758,6 +17758,7 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
         const taxRate = applyTax ? parseFloat(document.getElementById('manualInvTaxRate').value) : 0;
         const template = document.querySelector('input[name="manualInvoiceTemplate"]:checked').value;
 
+        this._preguntarCreditoAntesPreview(client); // 2026-12-30: crédito a favor / saldo en contra
         let pdfData;
         try {
             pdfData = this.createPDFBlob(client, items, startDate, endDate, template, paymentDue, true, applyTax, taxRate);
@@ -18366,6 +18367,7 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
         const applyTax = document.getElementById('invoiceApplyTax').checked;
         const taxRate = applyTax ? parseFloat(document.getElementById('invoiceTaxRate').value) : 0;
         
+        this._preguntarCreditoAntesPreview(client); // 2026-12-30: crédito a favor / saldo en contra
         // Generar PDF en memoria
         let pdfData;
         try {
@@ -18623,7 +18625,13 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
         }
         // 1) Crédito a favor (de un sobrepago anterior)
         const credito = parseFloat(cli && cli.creditBalance || 0);
-        if (credito > 0.009) {
+        // 2026-12-30: crédito que va aplicado EN esta factura
+        const _pc = this._creditoFactura;
+        const _aplic = (_pc && parseInt(_pc.invoiceNumber) === numActual) ? _pc.monto : 0;
+        if (_aplic > 0.009) {
+            html += `<div style="background:#eafaf1;border:1px solid #27ae60;border-radius:8px;padding:9px 14px;margin:10px 20px 0;font-size:0.88rem;color:#1e8449;">
+                ✅ Se aplica el crédito a favor de <b>${(cli && cli.name) || client.name}</b> en esta factura (renglones "Credit applied" y "Balance due"). Se descuenta del crédito al enviarla, imprimirla o guardarla.</div>`;
+        } else if (credito > 0.009) {
             const saved = (this.generatedInvoices || []).find(i => parseInt(i.invoiceNumber) === numActual);
             const accion = saved
                 ? `<button onclick="document.getElementById('pdfPreviewModal').remove(); app.openCobroDetalle('${saved.id}');" style="margin-left:8px;background:#f39c12;color:#fff;border:none;border-radius:6px;padding:4px 10px;font-size:0.8rem;font-weight:700;cursor:pointer;">Aplicar crédito</button>`
@@ -19099,6 +19107,74 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
     // si se bloqueó por duplicado (ver bloqueo más abajo) — quien llama (printPDF,
     // sendInvoiceByGmail) debe revisar esto y NO seguir adelante (no imprimir, no
     // enviar el correo, no quitar la tarjeta de Pendientes) si viene en false.
+    // ══ 2026-12-30 (Ranu): CRÉDITO A FAVOR EN LA FACTURA ═══════════════════════════════
+    // Antes del preview: si el cliente tiene crédito a favor se pregunta si se aplica; si tiene
+    // saldo EN CONTRA (otras facturas abiertas) solo se avisa. El crédito se aplica DESPUÉS del
+    // tax (salió de un pago que ya lo incluía): el PDF muestra TOTAL, "CREDIT APPLIED" y
+    // "BALANCE DUE". Al registrar la factura (enviar/imprimir/guardar) se anota como pago
+    // 'credito' y se descuenta del crédito del cliente — una sola vez.
+    _cliDeFacturaPreview(client) {
+        return (this.clis || []).find(c => String(c.id) === String(client && client.id))
+            || (this.clis || []).find(c => c.name === (client && client.name)) || null;
+    }
+    _creditoYaAplicado(inv) {
+        return this._r2((inv && inv.payments || []).filter(p => p.method === 'credito').reduce((s, p) => s + parseFloat(p.amount || 0), 0));
+    }
+    _preguntarCreditoAntesPreview(client) {
+        this._creditoFactura = null;
+        const cli = this._cliDeFacturaPreview(client);
+        if (!cli) return;
+        const editingNum = parseInt(document.getElementById('editingInvoiceNumber')?.value || '') || null;
+        const existente = editingNum ? (this.generatedInvoices || []).find(i => parseInt(i.invoiceNumber) === editingNum) : null;
+        const credito = this._r2(parseFloat(cli.creditBalance || 0));
+        const abiertas = (this.generatedInvoices || [])
+            .filter(o => o.clientName === cli.name && parseInt(o.invoiceNumber) !== editingNum && !['pagada', 'cancelada'].includes(o.status))
+            .map(o => ({ o, saldo: this._r2(parseFloat(o.total || 0) - (o.payments || []).reduce((s, p) => s + parseFloat(p.amount || 0), 0)) }))
+            .filter(x => x.saldo > 0.009);
+        const totAb = this._r2(abiertas.reduce((s, x) => s + x.saldo, 0));
+        const txtAb = abiertas.length ? `⚠️ SALDO EN CONTRA: ${cli.name} debe $${totAb.toFixed(2)} de otra(s) factura(s): ` +
+            abiertas.map(x => '#' + String(x.o.invoiceNumber).padStart(4, '0') + ' ($' + x.saldo.toFixed(2) + ')').join(', ') + '.\nNo se incluye en esta factura — se cobra aparte.\n\n' : '';
+        if (credito > 0.009 && !(existente && this._creditoYaAplicado(existente) > 0.009)) {
+            const si = confirm(`${txtAb}💳 CRÉDITO A FAVOR: ${cli.name} tiene $${credito.toFixed(2)} de crédito.\n\n¿Aplicarlo en esta factura?\n\n` +
+                `ACEPTAR = sí: se resta DESPUÉS del tax (línea "Credit applied" y "Balance due"). Si el crédito es mayor que la factura, solo se usa lo necesario y el resto queda a favor.\n` +
+                `CANCELAR = no aplicarlo (sigue guardado para después).`);
+            if (si) this._creditoFactura = { cliId: cli.id, nombre: cli.name, monto: credito, invoiceNumber: null, at: Date.now() };
+        } else if (txtAb) alert(txtAb.trim());
+    }
+    // Crédito a mostrar en el PDF de esta factura (sin tope; createPDFBlob lo topa al total)
+    _creditoParaPDF(client, invoiceNumber) {
+        const existente = (this.generatedInvoices || []).find(i => parseInt(i.invoiceNumber) === parseInt(invoiceNumber) && i.clientName === (client && client.name));
+        let monto = existente ? this._creditoYaAplicado(existente) : 0;
+        const p = this._creditoFactura;
+        if (p && (Date.now() - p.at) < 2 * 3600 * 1000 && (String(p.cliId) === String(client && client.id) || p.nombre === (client && client.name))
+            && (p.invoiceNumber === null || parseInt(p.invoiceNumber) === parseInt(invoiceNumber))) {
+            p.invoiceNumber = parseInt(invoiceNumber);
+            monto = this._r2(monto + p.monto);
+        }
+        return monto;
+    }
+    _aplicarCreditoRegistrado(inv, pdfData) {
+        try {
+            const meta = this._r2(parseFloat(pdfData && pdfData._credito || 0));
+            if (!inv || !(meta > 0.009)) return;
+            const ya = this._creditoYaAplicado(inv);
+            const falta = this._r2(meta - ya);
+            if (!(falta > 0.009)) return;
+            const cli = this._getClienteDeFactura(inv) || this._cliDeFacturaPreview(pdfData.client);
+            const disp = this._r2(parseFloat(cli && cli.creditBalance || 0));
+            const aplicar = this._r2(Math.min(falta, disp));
+            if (!(aplicar > 0.009)) return;
+            if (!inv.payments) inv.payments = [];
+            inv.payments.push({ date: new Date().toLocaleDateString('en-CA'), amount: aplicar, method: 'credito', ref: 'Saldo a favor del cliente', notes: 'Crédito aplicado en la factura', updatedAt: new Date().toISOString() });
+            cli.creditBalance = this._r2(disp - aplicar);
+            const pag = inv.payments.reduce((s, p) => s + parseFloat(p.amount || 0), 0);
+            inv.paidAmount = pag.toFixed(2);
+            if (this._cubreTotal(pag, inv.total)) { inv.status = 'pagada'; inv.paidAt = inv.paidAt || new Date().toLocaleDateString('en-CA'); }
+            else if (['enviada', 'vencida'].includes(inv.status)) inv.status = 'parcial';
+            if (this._creditoFactura && parseInt(this._creditoFactura.invoiceNumber) === parseInt(inv.invoiceNumber)) this._creditoFactura = null;
+        } catch (e) { console.warn('credito registrado', e); }
+    }
+
     _registerInvoiceFromPDF(status) {
         const pdfData = window.currentPDFData;
         if (!pdfData || !pdfData.invoiceNumber) return false;
@@ -19156,6 +19232,7 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
             // de impuesto de este envío se guarda en la factura misma, para que la
             // próxima apertura respete la última vez que se creó o editó, no el perfil.
             if (pdfData.invoiceConfig) alreadyExists.invoiceConfig = pdfData.invoiceConfig;
+            this._aplicarCreditoRegistrado(alreadyExists, pdfData); // 2026-12-30
             this.save();
             return true;
         }
@@ -19202,6 +19279,7 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
             invoiceConfig: pdfData.invoiceConfig || null,
             ...(_ccReg ? { cobroCompartido: { deCliId: _ccReg.deCliId, deNombre: _ccReg.deNombre, cliId: _ccReg.cliId, mes: _ccReg.mes, monto: _ccReg.monto } } : {})
         });
+        this._aplicarCreditoRegistrado(this.generatedInvoices[this.generatedInvoices.length - 1], pdfData); // 2026-12-30
         // Eliminar de pendientes — SOLO la propiedad exacta que se acaba de facturar,
         // nunca todas las pendientes de ese nombre (un cliente de construcción puede tener
         // varias propiedades con pendientes distintas al mismo tiempo).
@@ -19516,6 +19594,7 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
         const applyTax = document.getElementById('invoiceApplyTax').checked;
         const taxRate = applyTax ? parseFloat(document.getElementById('invoiceTaxRate').value) : 0;
         
+        this._preguntarCreditoAntesPreview(client); // 2026-12-30: crédito a favor / saldo en contra
         // Generar PDF (usando createPDFBlob + preview — respeta el número editado)
         let pdfData;
         try {
@@ -19569,6 +19648,7 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
         const editingNum = document.getElementById('editingInvoiceNumber')?.value;
         const isEditingExisting = !!editingNum;
         let invoiceNumber = editingNum ? parseInt(editingNum) : (this._editingInvoiceNumber || this.getNextInvoiceNumber());
+        const _crPedido = this._creditoParaPDF(client, invoiceNumber); // 2026-12-30
         // NOTA: el campo editingInvoiceNumber ya NO se borra aquí — se borra al cerrar el modal
         // (closeInvoice). Borrarlo aquí causaba que la 2da Vista Previa de una factura en edición
         // generara un número NUEVO en vez de reutilizar el original.
@@ -19896,6 +19976,20 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
             doc.text('TOTAL AMOUNT', totX+2, y_a+32);
             const grandTotal_a = this._r2(total_a + taxAmt_a);
             doc.text('$'+grandTotal_a.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','), totX+40, y_a+32);
+            // 2026-12-30: crédito a favor (después del tax)
+            const _crA = this._r2(Math.min(_crPedido || 0, grandTotal_a));
+            const _exA = _crA > 0.009 ? 17 : 0;
+            if (_exA) {
+                doc.setFont(undefined,'normal'); doc.setFontSize(8.5);
+                doc.rect(totX, y_a+35, totW, 8); doc.line(totX+38, y_a+35, totX+38, y_a+43);
+                doc.text('CREDIT APPLIED', totX+2, y_a+40.5);
+                doc.text('-$'+_crA.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','), totX+40, y_a+40.5);
+                doc.setFillColor(240,240,240);
+                doc.rect(totX, y_a+43, totW, 9, 'FD'); doc.line(totX+38, y_a+43, totX+38, y_a+52);
+                doc.setFont(undefined,'bold'); doc.setFontSize(9);
+                doc.text('BALANCE DUE', totX+2, y_a+49);
+                doc.text('$'+this._r2(grandTotal_a-_crA).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','), totX+40, y_a+49);
+            }
 
             // Payment Details - izquierda
             doc.setFont(undefined,'normal'); doc.setFontSize(8.5);
@@ -19913,11 +20007,11 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
             doc.setFont(undefined,'bold');
             doc.setFontSize(10);
             doc.setTextColor(60,60,60);
-            doc.text('THANK YOU FOR YOUR BUSINESS!', 105, y_a+44, { align: 'center' });
+            doc.text('THANK YOU FOR YOUR BUSINESS!', 105, y_a+44+_exA, { align: 'center' });
 
             // ── PAYMENT OPTIONS NOTE ──
-            const noteYa = y_a + 50;
-            this.drawPaymentOptions(doc, 18, noteYa, 174, invoiceNumber, client.name, grandTotal_a || total);
+            const noteYa = y_a + 50 + _exA;
+            this.drawPaymentOptions(doc, 18, noteYa, 174, invoiceNumber, client.name, this._r2((grandTotal_a || total) - _crA));
 
             // Retornar sin ejecutar el bloque genérico
             if (isEditingExisting) this._sellarAtrasada(doc, invoiceNumber); // 2026-11-04
@@ -19928,7 +20022,8 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
                 invoiceNumber: invoiceNumber,
                 client: client,
                 startDate: startDate,
-                total: grandTotal_a
+                total: grandTotal_a,
+                _credito: _crA // 2026-12-30
             };
         }
         
@@ -20087,7 +20182,11 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
         
         // Empujar el total hacia la parte inferior de la página
         const pageHeight = doc.internal.pageSize.getHeight();
-        const noteOffset = (applyTax && taxRate > 0) ? 44 : 37;
+        // 2026-12-30: crédito a favor (después del tax) → 2 renglones más en el recuadro del total
+        const _grandPrev = (applyTax && taxRate > 0) ? this._r2(total + this._r2((total * taxRate) / 100)) : this._r2(total);
+        const _crPDF = this._r2(Math.min(_crPedido || 0, _grandPrev));
+        const _crExtra = _crPDF > 0.009 ? 14 : 0;
+        const noteOffset = ((applyTax && taxRate > 0) ? 44 : 37) + _crExtra;
         const totalNeeded = noteOffset + 32 + 5;
         const minY = pageHeight - totalNeeded;
         // 2026-11-05: espacio libre entre la última línea y el total (para sello/nota PAST DUE)
@@ -20096,7 +20195,7 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
         else { y = minY; } // Siempre al fondo de la página
 
         doc.setFillColor(44, 62, 80);
-        doc.rect(20, y + 5, 170, applyTax && taxRate > 0 ? 22 : 12, 'F');
+        doc.rect(20, y + 5, 170, (applyTax && taxRate > 0 ? 22 : 12) + _crExtra, 'F');
         
         doc.setTextColor(255, 255, 255);
         doc.setFont(undefined, 'bold');
@@ -20123,15 +20222,25 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
             doc.text('TOTAL:', 130, y + 13);
             doc.text('$' + total.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','), 160, y + 13);
         }
+        if (_crExtra) {
+            const _yT = (applyTax && taxRate > 0) ? 23 : 13;
+            const _bal = this._r2(_grandPrev - _crPDF);
+            doc.setFontSize(11);
+            doc.text('CREDIT APPLIED:', 118, y + _yT + 6);
+            doc.text('-$' + _crPDF.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','), 160, y + _yT + 6);
+            doc.setFontSize(14);
+            doc.text('BALANCE DUE:', 118, y + _yT + 13);
+            doc.text('$' + _bal.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','), 160, y + _yT + 13);
+        }
         
         doc.setTextColor(100, 100, 100);
         doc.setFontSize(8);
         doc.setFont(undefined, 'normal');
-        doc.text('Thank you for your business!', 105, y + (applyTax && taxRate > 0 ? 37 : 30), { align: 'center' });
+        doc.text('Thank you for your business!', 105, y + (applyTax && taxRate > 0 ? 37 : 30) + _crExtra, { align: 'center' });
         
         // ── PAYMENT OPTIONS NOTE ──
         const noteY = y + noteOffset;
-        this.drawPaymentOptions(doc, 20, noteY, 170, invoiceNumber, client.name, typeof grandTotal !== 'undefined' ? grandTotal : total);
+        this.drawPaymentOptions(doc, 20, noteY, 170, invoiceNumber, client.name, this._r2((typeof grandTotal !== 'undefined' ? grandTotal : total) - _crPDF)); // 2026-12-30: el link cobra el saldo
         
         // Retornar el PDF y el número de factura
         if (isEditingExisting) this._sellarAtrasada(doc, invoiceNumber); // 2026-11-04
@@ -20142,7 +20251,8 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
             invoiceNumber: invoiceNumber,
             client: client,
             startDate: startDate,
-            total: this._r2(typeof grandTotal !== 'undefined' ? grandTotal : total) // 2026-12-04: sin residuos de flotante (105.56×8 + 105.52)
+            total: this._r2(typeof grandTotal !== 'undefined' ? grandTotal : total), // 2026-12-04: sin residuos de flotante (105.56×8 + 105.52)
+            _credito: _crPDF // 2026-12-30
         };
     }	
     
