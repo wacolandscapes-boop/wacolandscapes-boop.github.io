@@ -1083,6 +1083,10 @@ input:placeholder-shown + .cli-x-btn{display:none;}
                         <input type="checkbox" id="mCancelled" style="width:18px; height:18px; accent-color:#e74c3c;">
                         ❌ Marcar como CANCELADO (no cuenta como ingreso)
                     </label>
+                    <label style="display:flex; align-items:center; gap:8px; cursor:pointer; margin:0; font-weight:600; color:#1e8449;" title="Confirma que el servicio sí se hizo aunque no tenga hora registrada en el Calendar">
+                        <input type="checkbox" id="mRealizado" style="width:18px; height:18px; accent-color:#27ae60;">
+                        ✔ Realizado <span id="mRealizadoInfo" style="font-weight:400; font-size:0.75rem; color:#555;"></span>
+                    </label>
     
                 </div>
             </div>
@@ -1344,6 +1348,14 @@ input:placeholder-shown + .cli-x-btn{display:none;}
                                         📮 Enviar su factura por correo postal
                                     </label>
                                     <div style="font-size:0.72rem; color:#a04000; margin-top:2px;">Al facturar sale un aviso para imprimirla, y en Enviadas queda "📮 Por enviar por correo" hasta que confirmes que ya se mandó.</div>
+                                </div>
+                                <!-- 2026-12-30 (Ranu): PDF sin liga de pago (filtros de correo de empresas que rechazan el PDF) -->
+                                <div style="grid-column:span 2; background:#f4f6f7; border:1px solid #95a5a6; border-radius:6px; padding:8px; margin-top:6px;">
+                                    <label style="display:flex; align-items:center; gap:6px; font-size:0.82rem; font-weight:700; color:#34495e; cursor:pointer;">
+                                        <input type="checkbox" id="cliSinLigaPago" style="width:auto;">
+                                        🔗 Factura SIN liga de pago con tarjeta
+                                    </label>
+                                    <div style="font-size:0.72rem; color:#555; margin-top:2px;">Para clientes cuyo correo rechaza el PDF ("malware detected"). En lugar de la liga sale: "Call (254) 412-4508 or reply to this email for a secure online payment link."</div>
                                 </div>
                                 <!-- 2026-12-30 (Ranu): crédito a favor del cliente, con opción de quitarlo (centavos de redondeo) -->
                                 <div id="cliCreditoBox" style="display:none; grid-column:span 2; background:#eafaf1; border:1px solid #27ae60; border-radius:6px; padding:8px; margin-top:6px; font-size:0.82rem; color:#1e8449;"></div>
@@ -2036,7 +2048,7 @@ function getTextColor(bgColor) {
 // 2026-10-14: número de versión del Scheduler. SUBIRLO en cada versión nueva.
 // Si Drive fue escrito por una versión MÁS NUEVA que esta, esta copia es vieja:
 // queda en solo lectura (no sube nada) y muestra un aviso rojo.
-const SCHED_BUILD = '2026-12-30.2';
+const SCHED_BUILD = '2026-12-30.4';
 
 // 2026-10-14: recargar la app desde un botón (en iPhone es latoso cerrarla y abrirla).
 // Agrega ?r=<hora> para que el teléfono baje la versión más reciente y no use la guardada.
@@ -5450,6 +5462,11 @@ div.onclick = (e) => { e.stopPropagation(); this.openModal(s); };
             document.getElementById('mTimeStart').value = s.timeStart || '';
             document.getElementById('mTimeEnd').value = s.timeEnd || '';
             document.getElementById('mCancelled').checked = s.cancelled || false;
+            // 2026-12-30: ✔ Realizado
+            { const r = document.getElementById('mRealizado'), inf = document.getElementById('mRealizadoInfo');
+              const ci = this._getCheckInOut(s.date, s.id);
+              if (r) r.checked = !!(s.done || ci);
+              if (inf) inf.textContent = ci ? '(tiene hora registrada en el Calendar)' : (s.done ? `(${s.done.by ? s.done.by + ', ' : ''}${String(s.done.at || '').slice(5, 10).replace('-', '/')})` : ''); }
             // Cargar color individual
             if(document.getElementById('mCustomColor') && s.customColor) {
                 document.getElementById('mCustomColor').value = s.customColor;
@@ -5490,6 +5507,7 @@ div.onclick = (e) => { e.stopPropagation(); this.openModal(s); };
             document.getElementById('mRep').value = 'no';
             document.getElementById('mUntil').value = '';
             document.getElementById('mCancelled').checked = false;
+            if (document.getElementById('mRealizado')) { document.getElementById('mRealizado').checked = false; document.getElementById('mRealizadoInfo').textContent = ''; }
             document.getElementById('btnDel').style.display = 'none';
             // Limpiar campos Airbnb
             if(document.getElementById('mAirbnbNote')) document.getElementById('mAirbnbNote').value = '';
@@ -5844,6 +5862,9 @@ div.onclick = (e) => { e.stopPropagation(); this.openModal(s); };
             customColor: (document.getElementById('mCustomColorActive')?.checked && document.getElementById('mCustomColor')?.value !== '#ffffff') ? document.getElementById('mCustomColor')?.value : null,
             airbnbNote: document.getElementById('mAirbnbNote')?.value || '',
             cancelled: isCancelled,
+            // 2026-12-30: ✔ Realizado (se conserva la marca original si ya existía)
+            done: (!isCancelled && document.getElementById('mRealizado')?.checked)
+                ? ((this.editing && this.editing.done) || { at: new Date().toISOString(), by: this._quienSoy(), via: 'servicio' }) : undefined,
             serieId: this.editing ? (this.editing.serieId || null) : null,
             price: _snapshotPrice
         };
@@ -6091,7 +6112,7 @@ div.onclick = (e) => { e.stopPropagation(); this.openModal(s); };
             else break;
             if(curr > limit) break;
             if(type==='diario' && (curr.getDay()===0 || curr.getDay()===6)) continue;
-            this.servs.push({...base, extras: undefined, id: Date.now() + Math.random(), date: curr.toLocaleDateString('en-CA'), serieId: base.serieId});
+            this.servs.push({...base, extras: undefined, done: undefined, id: Date.now() + Math.random(), date: curr.toLocaleDateString('en-CA'), serieId: base.serieId});
             i++;
         }
     }
@@ -9936,7 +9957,10 @@ div.onclick = (e) => { e.stopPropagation(); this.openModal(s); };
         doc.text('CREDIT/DEBIT CARD:', x + 4, y + 21);
         const clientSafe = (clientName || '').replace(/[^a-zA-Z0-9 ]/g, '').trim().replace(/ /g, '+');
         const payUrl = 'https://brazos-stripe-worker.ranulfocast.workers.dev/pay-invoice?inv=' + invoiceNumber + '&client=' + clientSafe + '&amount=' + parseFloat(amount || 0).toFixed(2);
-        doc.textWithLink('CLICK HERE TO PAY SECURELY ONLINE', x + 55, y + 21, { url: payUrl });
+        // 2026-12-30 (Ranu): clientes cuyo filtro de correo rechaza el PDF → sin liga en el PDF
+        const _sinLiga = (this.clis || []).some(c => c.name === clientName && c.sinLigaPago);
+        if (_sinLiga) doc.text('Call (254) 412-4508 or reply to this email for a secure online payment link.', x + 55, y + 21);
+        else doc.textWithLink('CLICK HERE TO PAY SECURELY ONLINE', x + 55, y + 21, { url: payUrl });
 
         // Nota pequeña
         doc.setFontSize(6.5); doc.setFont(undefined, 'normal');
@@ -14883,6 +14907,7 @@ if(s === 'secEmpresa') {
                 const excludeInvoicing = document.getElementById('cliExcludeInvoicing') ? document.getElementById('cliExcludeInvoicing').checked : (this.clis[idx].excludeInvoicing || false);
                 const abrirManual = document.getElementById('cliAbrirManual') ? document.getElementById('cliAbrirManual').checked : (this.clis[idx].abrirManual || false);
                 const correoPostal = document.getElementById('cliCorreoPostal') ? document.getElementById('cliCorreoPostal').checked : (this.clis[idx].correoPostal || false);
+                const sinLigaPago = document.getElementById('cliSinLigaPago') ? document.getElementById('cliSinLigaPago').checked : (this.clis[idx].sinLigaPago || false);
                 const servicePaused = document.getElementById('cliServicePaused') ? document.getElementById('cliServicePaused').checked : (this.clis[idx].servicePaused || false);
                 const pausedSince = document.getElementById('cliPausedSince') ? (document.getElementById('cliPausedSince').value || '') : (this.clis[idx].pausedSince || '');
 
@@ -14938,6 +14963,7 @@ if(s === 'secEmpresa') {
                         c.excludeInvoicing = excludeInvoicing;
                         c.abrirManual = abrirManual;
                         c.correoPostal = correoPostal;
+                        c.sinLigaPago = sinLigaPago;
                         c.servicePaused = servicePaused;
                         c.pausedSince = pausedSince;
                         if (stripeCustomerId) c.stripeCustomerId = stripeCustomerId;
@@ -15028,7 +15054,7 @@ if(s === 'secEmpresa') {
                         id: this.clis[idx].id,
                         name, propId, price, tel, email, address, city, zip,
                         type, serviceType, billingPeriod, invoicingType,
-                        excludeInvoicing, abrirManual, correoPostal,
+                        excludeInvoicing, abrirManual, correoPostal, sinLigaPago,
                         taxRate, cobraImpuestos,
                         servicePaused, pausedSince
                     };
@@ -15142,6 +15168,7 @@ if(s === 'secEmpresa') {
             const excludeInvoicingNew = document.getElementById('cliExcludeInvoicing') ? document.getElementById('cliExcludeInvoicing').checked : false;
             const abrirManualNew = document.getElementById('cliAbrirManual') ? document.getElementById('cliAbrirManual').checked : false;
             const correoPostalNew = document.getElementById('cliCorreoPostal') ? document.getElementById('cliCorreoPostal').checked : false;
+            const sinLigaPagoNew = document.getElementById('cliSinLigaPago') ? document.getElementById('cliSinLigaPago').checked : false;
             const servicePausedNew = document.getElementById('cliServicePaused') ? document.getElementById('cliServicePaused').checked : false;
             const pausedSinceNew = document.getElementById('cliPausedSince') ? (document.getElementById('cliPausedSince').value || '') : '';
             const newCli = {
@@ -15165,6 +15192,7 @@ if(s === 'secEmpresa') {
                 excludeInvoicing: excludeInvoicingNew,
                 abrirManual: abrirManualNew,
                 correoPostal: correoPostalNew,
+                sinLigaPago: sinLigaPagoNew,
                 servicePaused: servicePausedNew,
                 pausedSince: pausedSinceNew,
             };
@@ -15224,6 +15252,9 @@ if(s === 'secEmpresa') {
             }
             if (document.getElementById('cliCorreoPostal')) {
                 document.getElementById('cliCorreoPostal').checked = cli.correoPostal || false;
+            }
+            if (document.getElementById('cliSinLigaPago')) {
+                document.getElementById('cliSinLigaPago').checked = cli.sinLigaPago || false;
             }
             this._pintarCreditoFicha(cli);
             this._pintarCobroCompartidoUI(cli);
@@ -17758,6 +17789,9 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
         const taxRate = applyTax ? parseFloat(document.getElementById('manualInvTaxRate').value) : 0;
         const template = document.querySelector('input[name="manualInvoiceTemplate"]:checked').value;
 
+        // 2026-12-30: ✔ Realizado — líneas ligadas a servicios del calendario
+        { const _lig = items.filter(it => it.id).map(it => this.servs.find(x => String(x.id) === String(it.id))).filter(Boolean);
+          if (_lig.length && !this._revisarRealizados(_lig, false)) return; }
         this._preguntarCreditoAntesPreview(client); // 2026-12-30: crédito a favor / saldo en contra
         let pdfData;
         try {
@@ -18336,6 +18370,8 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
             return;
         }
         if (_omG.aviso) alert(_omG.aviso + '\n\nLa factura se arma solo con los servicios que faltan por facturar.');
+        { const _rv = this._revisarRealizados(allServices, true); if (!_rv) return; allServices = _rv; // 2026-12-30: ✔ Realizado
+          if (!allServices.length) { alert('No quedan servicios para facturar.'); return; } }
 
         // 2026-12-04 (Ranu, Hatch 2x semana): CUOTA FIJA MENSUAL → el monto fijo de cada
         // propiedad se reparte entre SUS visitas (antes ponía el monto completo en cada visita:
@@ -19120,6 +19156,41 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
     _creditoYaAplicado(inv) {
         return this._r2((inv && inv.payments || []).filter(p => p.method === 'credito').reduce((s, p) => s + parseFloat(p.amount || 0), 0));
     }
+    // ══ 2026-12-30 (Ranu): ✔ SERVICIO REALIZADO ═════════════════════════════════════════
+    // Un servicio cuenta como realizado si tiene hora de entrada registrada en el Calendar,
+    // si la oficina lo marcó "✔ Realizado" (s.done = {at, by}) o si es retroactivo completado.
+    // Al facturar, los servicios YA PASADOS sin nada de eso se avisan: confirmarlos y seguir,
+    // quitarlos de la factura, o cancelar para revisar.
+    _svcRealizado(s) {
+        if (!s) return false;
+        if (s.done || s.status === 'completed') return true;
+        return !!this._getCheckInOut(s.date, s.id);
+    }
+    _quienSoy() {
+        try { const x = JSON.parse(localStorage.getItem('brazos_sched_sesion') || 'null'); return (x && x.name) || ''; } catch (e) { return ''; }
+    }
+    // Devuelve la lista (posiblemente sin los quitados) o null si se cancela.
+    _revisarRealizados(lista, permitirQuitar) {
+        const hoy = new Date().toLocaleDateString('en-CA');
+        const reales = (lista || []).filter(s => s && !s._extra && s.date && s.date <= hoy);
+        const faltan = reales.filter(s => { const o = this.servs.find(x => String(x.id) === String(s.id)) || s; return !this._svcRealizado(o); });
+        if (!faltan.length) return lista;
+        const fmt = d => { const p = d.split('-'); return p[1] + '/' + p[2]; };
+        const fechas = [...new Set(faltan.map(s => s.date))].sort().map(fmt).join(', ');
+        const txt = `⚠️ ${faltan.length} servicio(s) de esta factura NO tienen hora registrada ni están confirmados como realizados:\n\n${fechas}\n\n`;
+        if (confirm(txt + `ACEPTAR = sí se realizaron: marcarlos "✔ Realizado" y continuar.\nCANCELAR = ver otras opciones.`)) {
+            const por = this._quienSoy(), at = new Date().toISOString();
+            faltan.forEach(s => { const o = this.servs.find(x => String(x.id) === String(s.id)); if (o && !o.done) o.done = { at, by: por, via: 'factura' }; });
+            this.save();
+            return lista;
+        }
+        if (permitirQuitar && confirm(txt + `ACEPTAR = QUITARLOS de esta factura y continuar (siguen en el calendario).\nCANCELAR = no hacer la factura (para revisar primero).`)) {
+            const ids = new Set(faltan.map(s => String(s.id)));
+            return lista.filter(s => !ids.has(String(s.id)) && !(s._extra && ids.has(String(s._deSvc || s.svcId || ''))));
+        }
+        return null;
+    }
+
     _preguntarCreditoAntesPreview(client) {
         this._creditoFactura = null;
         const cli = this._cliDeFacturaPreview(client);
@@ -19566,6 +19637,8 @@ if (d.estimates)       { this.estimates = d.estimates; localStorage.setItem('v35
             return;
         }
         if (_omG.aviso) alert(_omG.aviso + '\n\nLa factura se arma solo con los servicios que faltan por facturar.');
+        { const _rv = this._revisarRealizados(allServices, true); if (!_rv) return; allServices = _rv; // 2026-12-30: ✔ Realizado
+          if (!allServices.length) { alert('No quedan servicios para facturar.'); return; } }
 
         // ── Ajustar precio según invoicingType ──
         // fixed_monthly: el precio del cliente ES el total mensual — no multiplicar por visitas
